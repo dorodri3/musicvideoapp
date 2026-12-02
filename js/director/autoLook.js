@@ -3,7 +3,7 @@
  * This module only COLLECTS the inputs (lyricMood, genre, energy, aggression, vibe, hardOnly)
  * and returns whatever pickStyleFamily returns. No scoring here, so the two can't disagree.
  */
-import { pickStyle } from '../scene/styleFamilies.js?v=mood4';
+import { pickStyle } from '../scene/styleFamilies.js?v=beta2';
 
 export const AUTO_LOOKS = ['candy_pop', 'ember_wasteland', 'sad', 'horror', 'cinematic', 'cozy'];
 

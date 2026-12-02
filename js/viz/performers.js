@@ -193,6 +193,18 @@ function pose(look, t, k, e, hv, side, beatPh = null, move = null, facing = 1, r
     head[0] += gx * 2.4; head[1] += gy * 1.6 - hu * 2.2 * (1 - Math.max(0, gy));
     shC[0] += gx * 0.6; shL[1] -= hu * 0.8; shR[1] -= hu * 0.8;
   }
+  // beta1 (QA-0456 watch 2): seated in the cozy armchair — hips on the seat (26 units ≈ chair-seat height), upper body and
+  // hand targets drop with them, thighs come toward camera (foreshortened), shins to the floor. Hips stay planted; only the
+  // torso/head sway (the caller also lowers swayMul). Reacts in place, never walks.
+  if (rx && rx.seated) {
+    const dy = hipY - 26;
+    hipY -= dy; hipL[1] -= dy; hipR[1] -= dy; hipL[0] -= hipX * 0.8; hipR[0] -= hipX * 0.8;
+    for (const q of [shC, shL, shR, head]) q[1] -= dy;
+    tL = [tL[0], tL[1] - dy]; tR = [tR[0], tR[1] - dy];
+    kneeL = [hipL[0] - 1.6, hipY - 5.5]; kneeR = [hipR[0] + 1.6, hipY - 5.5];
+    ankL[0] = -5.6; ankL[1] = 4; ankR[0] = 5.6; ankR[1] = 4;
+    return { ph, sw, hipX: hipX * 0.2, hipY, shC, shL, shR, head, hipL, hipR, kneeL, kneeR, ankL, ankR, ...(() => { const [elL, haL] = ik(shL, tL, 16.5, 15, -1); const [elR, haR] = ik(shR, tR, 16.5, 15, 1); return { elL, haL, elR, haR }; })(), prop, shW, lean, seated: true };
+  }
   if (move === 'step' || move === 'hips' || move === 'freeze' || move === 'step_back' || move === 'brace' || move === 'raise_fists' || move === 'defiant' || move === 'roar' || move === 'brace_up') {
     [kneeL] = ik(hipL, ankL, 24.5, 23, -1); [kneeR] = ik(hipR, ankR, 24.5, 23, 1);
     kneeL = kx(kneeL, hipL, ankL); kneeR = kx(kneeR, hipR, ankR);
@@ -266,7 +278,10 @@ export function drawPerformer(ctx, o) {
   circ(shL, 4.3); circ(shR, 4.3); // deltoids
   circ([shC[0], shC[1] - 6.5], dancer ? 6.2 : 8.2); // rounded chest/ribcage
   // outfit silhouettes
-  if (look === 'vocalist' || look === 'wanderer') { // long coat to the knee, hem swings behind the motion
+  const seated = !!P.seated;
+  const by0 = seated ? hipY - 50 : 0; // beta1: blanket/coat detail heights were authored for a standing hip (≈50)
+  const byD = by0 + (seated ? 13 : 0); // seated: the shoulder wrap ends at the lap, not mid-shin
+  if ((look === 'vocalist' || look === 'wanderer') && !seated) { // long coat to the knee, hem swings behind the motion
     // two open-front panels: legs stay readable between them, hems lag the motion
     const wind = Number(o.react?.wind) || 0, cloak = o.react?.coat === 'cloak', torn = o.react?.coat === 'torn';
     const hem = cloak ? 18 : torn ? 26 : 31, fl = (cloak ? 15 : 11.5) + 1.2 * Math.abs(sw) + wind * 3, lag = -sw * 2.6 + wind * (cloak ? 7 : 3) * Math.sin(t * 1.7 + k);
@@ -303,9 +318,12 @@ export function drawPerformer(ctx, o) {
   const blanket = !!o.react?.blanket;
   // two draped panels wrapped round the shoulders and forearms; open at the front so the sweater, hands and mug show
   const wv = (i) => 1.1 * Math.sin(t * 0.8 + k + i);
-  const panelL = blanket ? [[shC[0] - 2.5, shC[1] + 3.4], [shL[0] - 2.5, shL[1] + 3.2], [shL[0] - 6.8, shL[1] - 4], [shL[0] - 8.2, shL[1] - 16], [hipX - 15 - sw * 1.2, 40 + wv(0)], [hipX - 13.5 - sw * 1.2, 31 + wv(1)], [hipX - 6, 33.5 + wv(2)], [hipX - 3.2, 36], [shC[0] - 5.2, shC[1] - 15.5], [shC[0] - 3.4, shC[1] - 4]] : null;
-  const panelR = blanket ? [[shC[0] + 2.5, shC[1] + 3.4], [shR[0] + 2.5, shR[1] + 3.2], [shR[0] + 6.8, shR[1] - 4], [shR[0] + 8.2, shR[1] - 16], [hipX + 15 - sw * 1.2, 36 + wv(3)], [hipX + 14 - sw * 1.2, 26.5 + wv(4)], [hipX + 6, 29 + wv(5)], [hipX + 3.2, 32], [shC[0] + 5.2, shC[1] - 15.5], [shC[0] + 3.4, shC[1] - 4]] : null;
-  if (blanket) { poly(panelL, true); poly(panelR, true); }
+  const panelL = blanket ? [[shC[0] - 2.5, shC[1] + 3.4], [shL[0] - 2.5, shL[1] + 3.2], [shL[0] - 6.8, shL[1] - 4], [shL[0] - 8.2, shL[1] - 16], [hipX - 15 - sw * 1.2, 40 + byD + wv(0)], [hipX - 13.5 - sw * 1.2, 31 + byD + wv(1)], [hipX - 6, 33.5 + byD + wv(2)], [hipX - 3.2, 36 + byD], [shC[0] - 5.2, shC[1] - 15.5], [shC[0] - 3.4, shC[1] - 4]] : null;
+  const panelR = blanket ? [[shC[0] + 2.5, shC[1] + 3.4], [shR[0] + 2.5, shR[1] + 3.2], [shR[0] + 6.8, shR[1] - 4], [shR[0] + 8.2, shR[1] - 16], [hipX + 15 - sw * 1.2, 36 + byD + wv(3)], [hipX + 14 - sw * 1.2, 26.5 + byD + wv(4)], [hipX + 6, 29 + byD + wv(5)], [hipX + 3.2, 32 + byD], [shC[0] + 5.2, shC[1] - 15.5], [shC[0] + 3.4, shC[1] - 4]] : null;
+  // beta1 seated: a second fold of the blanket tucked over the lap, knees and shins (shoes peek out below)
+  // front view of a lap: a wide ledge at the hips, two rounded knees, then the throw falls narrower over the shins
+  const panelLap = blanket && seated ? [[hipX - 14, hipY + 3.5], [hipX + 14, hipY + 3.5], [hipX + 13.5, hipY - 2.5], [hipX + 11.5, hipY - 6.5], [hipX + 10.5 + wv(3) * 0.4, 9], [hipX + 4, 7.6 + wv(4) * 0.4], [hipX - 4, 8 + wv(1) * 0.4], [hipX - 10.5 + wv(0) * 0.4, 9.4], [hipX - 11.5, hipY - 6.5], [hipX - 13.5, hipY - 2.5]] : null;
+  if (blanket) { poly(panelL, true); poly(panelR, true); if (panelLap) poly(panelLap, true); }
   const mug = o.react?.mug ? [(haL[0] + haR[0]) / 2, (haL[1] + haR[1]) / 2 + 1.2] : null;
   if (mug) { const mq = L(mug); g.beginPath(); g.rect(mq[0] - 3.4 * u, mq[1] - 4 * u, 6.8 * u, 8 * u); g.fill(); }
   // neck + head (egg: wider crown, narrow jaw)
@@ -322,12 +340,12 @@ export function drawPerformer(ctx, o) {
     // style1: hood up (horror searcher / sad figure) — rounded hood falling onto the shoulders
     poly([[head[0] - 6.6, head[1] - 2], [head[0] - 7.4, head[1] + 3.5], [head[0] - 4, head[1] + 9.2], [head[0] + 0.4, head[1] + 10],
       [head[0] + 4.6, head[1] + 9], [head[0] + 7.4, head[1] + 3.5], [head[0] + 6.6, head[1] - 2], [shC[0] + 7, shC[1] - 1], [shC[0] - 7, shC[1] - 1]], true);
-  } else if (look === 'wanderer') {
+  } else if (look === 'wanderer' && !seated) {
     // seen from behind: hair covers the whole back of the head and falls to the nape
     poly([[head[0] - 5.8, head[1] - 4.5], [head[0] - 6.2, head[1] + 2.5], [head[0] - 3.6, head[1] + 7.4], [head[0] + 0.4, head[1] + 8.1],
       [head[0] + 4.4, head[1] + 7.2], [head[0] + 6.2, head[1] + 2.5], [head[0] + 5.8 + hs * 0.5, head[1] - 4.8], [head[0] + 2.5 + hs * 0.8, head[1] - 7.6], [head[0] - 2.5 + hs * 0.8, head[1] - 7.6]], true);
-  } else if (look === 'vocalist') {
-    // swept-back crop with volume on top and a fringe falling toward the light side
+  } else if (look === 'vocalist' || look === 'wanderer') {
+    // swept-back crop (beta1: also the seated cozy wanderer, who faces the camera) with volume on top and a fringe falling toward the light side
     poly([[head[0] - 5.6, head[1] - 1], [head[0] - 6.0, head[1] + 3.5], [head[0] - 3.5, head[1] + 7.2], [head[0] + 0.5, head[1] + 8.0],
       [head[0] + 4.6, head[1] + 6.6], [head[0] + 6.4 + hs * 0.6, head[1] + 3.0], [head[0] + 6.8 + hs, head[1] - 2.4], [head[0] + 5.0, head[1] + 1.2], [head[0] - 4.8, head[1] + 2.2]], true);
   } else if (look === 'guitarist') { // rocker hair: crown hugs the skull, shaggy strands fall past the shoulders
@@ -386,27 +404,29 @@ export function drawPerformer(ctx, o) {
   b.lineCap = 'round'; b.lineJoin = 'round';
   const line = (pts, col, wd) => { const q = pts.map(L); b.strokeStyle = col; b.lineWidth = wd * u; b.beginPath(); b.moveTo(q[0][0], q[0][1]); for (let i = 1; i < q.length; i++) b.lineTo(q[i][0], q[i][1]); b.stroke(); };
   const det = rgba(rimCol, 0.22), soft = 'rgba(255,255,255,0.07)';
-  if (look === 'wanderer') { line([[shC[0], shC[1] - 1], [hipX, 30]], det, 0.45); line([[hipX - 7, hipY + 3], [hipX + 7, hipY + 3]], soft, 0.5); } // back seam + belt
+  if (look === 'wanderer' && !seated) { line([[shC[0], shC[1] - 1], [hipX, 30]], det, 0.45); line([[hipX - 7, hipY + 3], [hipX + 7, hipY + 3]], soft, 0.5); } // back seam + belt
   else if (look === 'vocalist') { line([[shC[0] - 3, shC[1]], [hipX - 1, hipY + 6], [hipX - 1.2, 28]], det, 0.5); line([[shC[0] + 3, shC[1]], [hipX + 1, hipY + 6]], soft, 0.45); line([[hipX - 8, hipY + 2], [hipX + 8, hipY + 2]], soft, 0.6); }
   else if (look === 'guitarist') { line([[shC[0] - 2.5, shC[1]], [hipX - 1.5, hipY - 2]], det, 0.45); line([[shC[0] + 2.5, shC[1]], [hipX + 1.5, hipY - 2]], soft, 0.45); }
   else if (look === 'bassist') { line([[head[0] - 1, head[1] - 7.5], [head[0] - 1.4, head[1] - 12]], det, 0.35); line([[head[0] + 1, head[1] - 7.5], [head[0] + 1.4, head[1] - 12]], det, 0.35); line([[hipX - 6, hipY + 6], [hipX + 6, hipY + 6]], soft, 0.5); }
   else if (dancer) { line([[wX - waistW, wY], [wX + waistW, wY]], det, 0.55); line([[hipX - 4, hipY], [hipX - 8 - sw * 3, 31]], soft, 0.4); line([[hipX + 4, hipY], [hipX + 8 - sw * 3, 31]], soft, 0.4); }
   else { line([[hipX - 11, hipY + 2], [hipX + 11, hipY + 2]], det, 0.7); line([[shC[0], shC[1]], [hipX, hipY + 2]], soft, 0.45); }
   if (blanket) { // oatmeal wool, lit warm from the lamp side, two muted rust stripes near the hem, soft folds, fringe
-    for (const [pi, pts] of [[0, panelL], [1, panelR]]) {
+    for (const [pi, pts] of [[0, panelL], [1, panelR], ...(panelLap ? [[2, panelLap]] : [])]) {
       const bp = pts.map(L); b.save(); b.beginPath(); b.moveTo(bp[0][0], bp[0][1]); for (let i = 1; i < bp.length; i++) { const m = [(bp[i - 1][0] + bp[i][0]) / 2, (bp[i - 1][1] + bp[i][1]) / 2]; b.quadraticCurveTo(bp[i - 1][0], bp[i - 1][1], m[0], m[1]); } b.closePath(); b.clip();
       const lit = (pi === 0 ? -1 : 1) === side;
       const wg = b.createLinearGradient(side * 20 * u, 0, -side * 20 * u, 0); wg.addColorStop(0, 'rgb(196,166,128)'); wg.addColorStop(0.5, 'rgb(132,108,84)'); wg.addColorStop(1, 'rgb(62,48,38)');
       b.fillStyle = wg; b.fillRect(-40 * u, -110 * u, 80 * u, 110 * u);
       b.globalAlpha = 0.7; b.fillStyle = 'rgb(140,70,48)';
-      for (const yy of [38.5, 42.5]) { b.save(); b.translate(0, -yy * u); b.rotate((pi ? -1 : 1) * 0.04); b.fillRect(-40 * u, -0.9 * u, 80 * u, 1.5 * u); b.restore(); }
+      for (const yy of (pi === 2 ? [12.5, 16.5] : [38.5 + byD, 42.5 + byD])) { b.save(); b.translate(0, -yy * u); b.rotate((pi ? -1 : 1) * 0.04); b.fillRect(-40 * u, -0.9 * u, 80 * u, 1.5 * u); b.restore(); }
       b.globalAlpha = 0.28; b.strokeStyle = 'rgb(30,20,14)'; b.lineWidth = 1.1 * u; const dx = pi ? 1 : -1;
-      for (let f = 0; f < 3; f++) { const x0 = shC[0] + dx * (7 + f * 3.4), x1 = hipX + dx * (6 + f * 3.6) - sw; const q0 = L([x0, shC[1] - 6]), qm = L([x0 + dx * 2.5, 58]), q1 = L([x1, 35]); b.beginPath(); b.moveTo(q0[0], q0[1]); b.quadraticCurveTo(qm[0], qm[1], q1[0], q1[1]); b.stroke(); }
-      if (lit) { b.globalAlpha = 0.22; b.fillStyle = 'rgb(255,200,140)'; const q = L([shC[0] + side * 14, 74]); b.beginPath(); b.ellipse(q[0], q[1], 6 * u, 16 * u, 0, 0, TAU); b.fill(); }
+      for (let f = 0; f < (pi === 2 ? 0 : 3); f++) { const x0 = shC[0] + dx * (7 + f * 3.4), x1 = hipX + dx * (6 + f * 3.6) - sw; const q0 = L([x0, shC[1] - 6]), qm = L([x0 + dx * 2.5, 58 + by0]), q1 = L([x1, 35 + byD]); b.beginPath(); b.moveTo(q0[0], q0[1]); b.quadraticCurveTo(qm[0], qm[1], q1[0], q1[1]); b.stroke(); }
+      if (lit) { b.globalAlpha = 0.22; b.fillStyle = 'rgb(255,200,140)'; const q = L([shC[0] + side * 14, 74 + by0]); b.beginPath(); b.ellipse(q[0], q[1], 6 * u, 16 * u, 0, 0, TAU); b.fill(); }
       b.restore(); b.globalAlpha = 1;
     }
     const fr = (x0, x1, y0, y1) => { for (let fi = 0; fi <= 6; fi++) { const xx = x0 + (x1 - x0) * fi / 6, yy = y0 + (y1 - y0) * fi / 6; line([[xx, yy], [xx - sw * 0.2, yy - 2.2]], 'rgba(150,120,92,0.9)', 0.45); } };
-    fr(hipX - 13.5 - sw * 1.2, hipX - 3.4, 31 + wv(1), 35.6); fr(hipX + 3.4, hipX + 14 - sw * 1.2, 31.6, 26.5 + wv(4));
+    if (!seated) { fr(hipX - 13.5 - sw * 1.2, hipX - 3.4, 31 + wv(1), 35.6); fr(hipX + 3.4, hipX + 14 - sw * 1.2, 31.6, 26.5 + wv(4)); }
+    if (panelLap) { fr(hipX - 10, hipX - 3, 9.2, 8); fr(hipX + 3, hipX + 10, 7.8, 9); }
+    if (panelLap) { line([[hipX - 6, hipY - 5.5], [hipX - 5, 10]], 'rgba(40,26,18,0.35)', 0.6); line([[hipX + 6, hipY - 5.5], [hipX + 5, 10]], 'rgba(40,26,18,0.35)', 0.6); line([[hipX - 0.3, hipY - 3], [hipX, 9]], 'rgba(40,26,18,0.45)', 0.7); } // knee folds + the gap between the legs
   }
   if (mug) { const mq = L(mug); const mg2 = b.createLinearGradient(mq[0] + side * 3 * u, 0, mq[0] - side * 3 * u, 0); mg2.addColorStop(0, 'rgb(240,222,196)'); mg2.addColorStop(1, 'rgb(150,128,108)'); b.fillStyle = mg2; b.fillRect(mq[0] - 3 * u, mq[1] - 3.6 * u, 6 * u, 7.2 * u); b.fillStyle = 'rgba(90,50,30,0.6)'; b.fillRect(mq[0] - 3 * u, mq[1] - 3.6 * u, 6 * u, 0.9 * u);
     b.strokeStyle = 'rgb(226,206,180)'; b.lineWidth = 0.9 * u; b.beginPath(); b.arc(mq[0] + side * 3.6 * u, mq[1], 1.8 * u, -Math.PI / 2, Math.PI / 2, side < 0); b.stroke();

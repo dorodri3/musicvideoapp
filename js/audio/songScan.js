@@ -1,4 +1,4 @@
-import { resolveExplicitGenre } from './genreFamily.js?v=mood4';
+import { resolveExplicitGenre } from './genreFamily.js?v=beta2';
 
 /**
  * Full-song PRE-SCAN (Audio Pulse, mood3).

@@ -5,23 +5,25 @@
  * Flow: identify song → fetch lyrics → plan from lyrics → live lyric concepts direct scenery;
  * instruments animate how the world moves.
  */
-import { AudioAnalyzer } from './audio/analyzer.js?v=mood4';
-import { VocalEstimate } from './audio/vocalEstimate.js?v=mood4';
-import { scanSong } from './audio/songScan.js?v=mood4'; // Audio Pulse songScan:
-import { LyricsParser } from './lyrics/parser.js?v=mood4';
-import { SemanticExtractor } from './lyrics/semantic.js?v=mood4';
-import { LyricsAlignment } from './lyrics/alignment.js?v=mood4';
-import { buildStoryRead } from './lyrics/storyRead.js?v=mood4'; // Lyrics Brain storyRead:
-import { analyzeLyricMood } from './director/lyricMood.js?v=mood4';
-import { StructureAnalyzer } from './structure/analyzer.js?v=mood4';
-import { EmotionEngine } from './emotion/engine.js?v=mood4';
-import { ScenePlanner } from './director/scenePlan.js?v=mood4';
-import { Renderer } from './viz/renderer.js?v=mood4';
-import { Controls } from './ui/controls.js?v=mood4';
-import { SongIdentity } from './song/identity.js?v=mood4';
+import { AudioAnalyzer } from './audio/analyzer.js?v=beta2';
+import { VocalEstimate } from './audio/vocalEstimate.js?v=beta2';
+import { scanSong } from './audio/songScan.js?v=beta2'; // Audio Pulse songScan:
+import { LyricsParser } from './lyrics/parser.js?v=beta2';
+import { SemanticExtractor } from './lyrics/semantic.js?v=beta2';
+import { LyricsAlignment } from './lyrics/alignment.js?v=beta2';
+import { buildStoryRead } from './lyrics/storyRead.js?v=beta2'; // Lyrics Brain storyRead:
+import { analyzeLyricMood } from './director/lyricMood.js?v=beta2';
+import { StructureAnalyzer } from './structure/analyzer.js?v=beta2';
+import { EmotionEngine } from './emotion/engine.js?v=beta2';
+import { ScenePlanner } from './director/scenePlan.js?v=beta2';
+import { Renderer } from './viz/renderer.js?v=beta2';
+import { Controls } from './ui/controls.js?v=beta2';
+import { SongIdentity } from './song/identity.js?v=beta2';
+import { applyFeedbackLink } from './config.js?v=beta2';
 
 class LightShowApp {
   constructor() {
+    applyFeedbackLink(document);
     this.controls = new Controls(document);
     this.canvas = document.getElementById('viz-canvas');
     this.renderer = new Renderer(this.canvas);

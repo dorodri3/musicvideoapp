@@ -3,16 +3,16 @@
  * Roles animate HOW the world moves; lyrics direct WHAT world.
  * Prefer audio.roles || audio.instruments (see js/audio/ROLES.md).
  */
-import { ContinuityEngine } from '../scene/continuity.js?v=mood4';
-import { CameraSystem } from '../camera/system.js?v=mood4';
-import { LightingSystem } from '../lighting/system.js?v=mood4';
-import { TypographySystem, TYPO_BUILD } from '../typography/system.js?v=mood4';
-import { resolveCastLook, drawCastFigure, drawRoleAgentFx, drawWeaponProp, ARCHETYPE_IDS, OUTFIT_IDS } from './castLibrary.js?v=mood4';
-import { getMotionComfort } from '../a11y/motionPrefs.js?v=mood4';
-import { ArtPlates, ART_WORLDS, drawHumanSilhouette } from './artPlates.js?v=mood4';
-import { drawPerformer, roleLook } from './performers.js?v=mood4';
-import { VISUAL_STYLES, STYLE_GRADES, normStyle, resolveKit, applyStyleGrade, KitPainter, resolveComposition, capKit, applyComposition, neverHas } from './styleKit.js?v=mood4';
-import { styleFamilyOf, pinnedWorld } from '../scene/styleFamilies.js?v=mood4';
+import { ContinuityEngine } from '../scene/continuity.js?v=beta2';
+import { CameraSystem } from '../camera/system.js?v=beta2';
+import { LightingSystem } from '../lighting/system.js?v=beta2';
+import { TypographySystem, TYPO_BUILD } from '../typography/system.js?v=beta2';
+import { resolveCastLook, drawCastFigure, drawRoleAgentFx, drawWeaponProp, ARCHETYPE_IDS, OUTFIT_IDS } from './castLibrary.js?v=beta2';
+import { getMotionComfort } from '../a11y/motionPrefs.js?v=beta2';
+import { ArtPlates, ART_WORLDS, drawHumanSilhouette, drawPorchChairFront } from './artPlates.js?v=beta2';
+import { drawPerformer, roleLook } from './performers.js?v=beta2';
+import { VISUAL_STYLES, STYLE_GRADES, normStyle, resolveKit, applyStyleGrade, KitPainter, resolveComposition, capKit, applyComposition, neverHas } from './styleKit.js?v=beta2';
+import { styleFamilyOf, pinnedWorld } from '../scene/styleFamilies.js?v=beta2';
 
 /** style1: merge (never clobber) QA fields into globalThis.__LS_ART__. */
 function artLog(fields) {
@@ -214,6 +214,7 @@ export class Renderer {
     const VS = VISUAL_STYLES[id];
     this._style = { id, grade, source, origin, srcRaw, latchedAt: now, VS, kit: resolveKit(id, (d.styleKit && typeof d.styleKit === 'object') ? d.styleKit : null), pending };
     try { this.kitPainter.reset(); } catch (_) { /* soft */ }
+    try { this._qStartFor(id); } catch (_) { /* soft */ }
     this._sd = null;
     this._applyStyleCfg(this._style);
     globalThis.__LS_STYLE__ = { id, latchedAt: now, source };
@@ -224,6 +225,30 @@ export class Renderer {
   setQuality(q) {
     this.quality = Math.max(0.5, Math.min(1, q));
     this._resize();
+  }
+
+  /** beta1: quality class of the locked style — heavy (ember_wasteland) draws ~3x more per frame. */
+  _qClass() { const id = this._style?.id; return id === 'ember_wasteland' ? 'heavy' : id === 'cozy' ? 'cozy' : 'base'; }
+  _qStore() { try { return JSON.parse(localStorage.getItem('lightshow.quality.v1') || '{}') || {}; } catch (_) { return {}; } }
+  /** beta1: remember the settled quality per class on this device (held 6s while running) for the next song's start. */
+  _qRemember(now) {
+    if (!this.running) return;
+    const cls = this._qClass();
+    if (this._qMemo?.cls !== cls || this._qMemo.q !== this.quality) { this._qMemo = { cls, q: this.quality, at: now }; return; }
+    if (now - this._qMemo.at < 6000 || this._qMemo.saved) return;
+    this._qMemo.saved = true;
+    try { const st = this._qStore(); st[cls] = +this.quality.toFixed(2); localStorage.setItem('lightshow.quality.v1', JSON.stringify(st)); } catch (_) { /* private mode */ }
+  }
+  /** beta1: start state when a style latches — heavy starts at this device's remembered heavy quality
+   *  (first run: 0.6, then climbs +0.05/2s if the device has headroom) instead of 1.0 → 20fps for 5s. */
+  _qStartFor(id) {
+    const cls = id === 'ember_wasteland' ? 'heavy' : id === 'cozy' ? 'cozy' : 'base';
+    const st = this._qStore(), mem = Number.isFinite(+st[cls]) ? Math.max(0.5, Math.min(1, +st[cls])) : null;
+    // first-run defaults: heavy draws ~3x a calm frame; the porch (seated figure + living props) ~1.5x
+    const q0 = mem ?? ({ heavy: 0.6, cozy: 0.75 }[cls] ?? null);
+    if (q0 == null) return;
+    if (this.quality > q0) { this.setQuality(q0); this._qChangedAt = performance.now(); }
+    artLog({ qualityStart: +this.quality.toFixed(2), qualityStartSrc: mem != null ? 'device' : 'default', qualityClass: cls });
   }
 
   setCharacters(on) {
@@ -272,14 +297,19 @@ export class Renderer {
       const dt = Math.min(0.05, (now - this._last) / 1000);
       this._last = now;
       this._frames++;
-      if (now - this._fpsCheck > 1000) {
-        this.fps = this._frames;
+      // beta1 (heavy intro 20fps): 0.5s windows; big shortfalls drop 0.2 at once with a short settle, so a heavy
+      // intro converges in ~1s instead of stepping 0.1 per 1.5s for 6–8s. Raises stay slow (no sharpness pumping).
+      if (now - this._fpsCheck > 500) {
+        const fpsW = this._frames * 1000 / (now - this._fpsCheck);
+        this.fps = Math.round(fpsW);
         this._frames = 0;
         this._fpsCheck = now;
-        if (now - (this._qChangedAt || 0) > 1500) {
-          if (this.fps < 42 && this.quality > 0.55) { this._qChangedAt = now; this.setQuality(this.quality - 0.1); }
-          else if (this.fps > 56 && this.quality < 1) { this._qChangedAt = now; this.setQuality(Math.min(1, this.quality + 0.05)); }
-        }
+        const since = now - (this._qChangedAt || 0);
+        this._qHi = fpsW > 56 ? (this._qHi || 0) + 1 : 0; // raise only on ~2s of sustained headroom
+        if (since > 650 && fpsW < 30 && this.quality > 0.55) { this._qChangedAt = now; this._qDropAt = now; this.setQuality(this.quality - 0.2); }
+        else if (since > 900 && fpsW < 42 && this.quality > 0.55) { this._qChangedAt = now; this._qDropAt = now; this.setQuality(this.quality - 0.1); }
+        else if (since > 2000 && now - (this._qDropAt || 0) > 8000 && this._qHi >= 4 && this.quality < 1) { this._qChangedAt = now; this._qHi = 0; this.setQuality(Math.min(1, this.quality + 0.05)); }
+        this._qRemember(now);
       }
       this._resize();
       if (this.onFrame) this.onFrame(dt, now);
@@ -2154,8 +2184,18 @@ export class Renderer {
     const R = directive?.reaction || cast.reaction || null;
     const noLoco = R?.locomotion === false || cast.locomotion === false;
     const walkReason = cast.walkReason || cast.reason || R?.walkReason || null;
-    const walkOk = !noLoco && (cast.action === 'walk' || R?.verb === 'walk') && !!walkReason;
-    if (G && this.art.toScreen(art, 0, 0)) {
+    // beta1 (QA-0456 watch 2): Cozy SITS in the porch armchair under the blanket — seated, reacts in place, never walks
+    const seated = !NEU && !!(G && G.seat) && (S.id === 'cozy' || !!CMP?.cozy);
+    const walkOk = !seated && !noLoco && (cast.action === 'walk' || R?.verb === 'walk') && !!walkReason;
+    if (seated && this.art.toScreen(art, 0, 0)) {
+      const dh = this.art.plateH(art), [su, fv, , hf] = G.seat, kc = Number.isFinite(G.keep) ? G.keep : 0.56;
+      if (D.id !== art) { if (D.seen && D.lastX != null && D.lastGy != null) { D.blendFrom = [D.lastX, D.lastGy]; D.blendP = 0; } D.id = art; D.fade = false; }
+      D.au = su; D.keepC = kc;
+      this.art.keep = { id: art, u: su, lo: Math.max(0.08, kc - 0.05), hi: Math.min(0.92, kc + 0.05) };
+      H = Math.max(h * 0.06, hf * dh);
+      x = this.art.toScreen(art, su, 0)[0];
+      gy = this.art.toScreen(art, 0, fv)[1];
+    } else if (G && this.art.toScreen(art, 0, 0)) {
       const dh = this.art.plateH(art);
       H = Math.max(h * 0.06, G.fh * dh * (CMP?.scale || 1)); // HOLD-1345 human-scale floor; mood scale (sad small, heavy big)
       const halfW = H * 0.22;
@@ -2195,7 +2235,9 @@ export class Renderer {
       this.art.keep = null;
       H = Math.max(h * 0.06, h * 0.15 * (CMP?.scale || 1)); gy = h * 0.84; x = w * Math.max(0.12, Math.min(0.88, Number(CMP?.focalU ?? 0.32)));
     }
-    if (!D.blendFrom && D.seen && D.lastX != null && Math.abs(x - D.lastX) > w * 0.04) { D.blendFrom = [D.lastX, D.lastGy ?? gy]; D.blendP = 0; }
+    if (seated) { // beta1: the sitter never slides across the room into the chair — a jump (seek, first lock) is a soft fade-in in place
+      if (D.blendFrom || (D.seen && D.lastX != null && (Math.abs(x - D.lastX) > w * 0.04 || Math.abs(gy - (D.lastGy ?? gy)) > h * 0.04))) { D.blendFrom = null; D.a = Math.min(D.a, 0.15); }
+    } else if (!D.blendFrom && D.seen && D.lastX != null && Math.abs(x - D.lastX) > w * 0.04) { D.blendFrom = [D.lastX, D.lastGy ?? gy]; D.blendP = 0; }
     if (D.blendFrom) { // eased hand-off between worlds / keep-clamp (1s, dt-capped smoothstep) instead of a jump cut
       D.blendP = Math.min(1, (D.blendP || 0) + Math.max(0.016, Math.min(0.05, dt)) / 1.0);
       const k = D.blendP, sm = k * k * (3 - 2 * k);
@@ -2244,8 +2286,8 @@ export class Renderer {
     if (!D.cur || (now > D.cur.until && D.cur.verb !== 'walk') || (D.cur.verb === 'walk' && !walkOk)) D.cur = { verb: (R && IDLE_VERBS.has(R.verb)) ? R.verb : 'idle_sway', target: null, why: 'wind', since: D.cur?.verb === 'idle_sway' ? D.cur.since : now, strength: 0.3, until: now + 500, src: 'visual' };
     const verb = D.cur.verb;
     let move = (VS.cast.moves[verb] || VS.cast.moves.idle_sway);
-    if (verb === 'walk') move = 'walk';
-    if (!NEU && comp?.cozy && verb !== 'walk') move = /look_up|raise|point|lift/.test(verb) ? 'mug_look' : 'mug'; // cozy host styles too
+    if (verb === 'walk') move = seated ? 'mug' : 'walk';
+    if (!NEU && (comp?.cozy || seated) && (verb !== 'walk' || seated)) move = /look_up|raise|point|lift/.test(verb) ? 'mug_look' : 'mug'; // cozy host styles too
     if (!NEU && S.id === 'horror' && CH > 0.35 && IDLE_VERBS.has(verb)) move = 'lift_lantern'; // loud horror: lantern thrust toward the dark, reads in a still
     if (!NEU && S.id === 'ember_wasteland' && CH > 0.35) { if (IDLE_VERBS.has(verb) || move === 'stand' || move === 'headbang') move = (this.kitPainter.st?.lungeAt != null && t - this.kitPainter.st.lungeAt < 1.4) ? 'raise_fists' : 'roar'; } // loud heavy: always roar/raise_fists, never arms down
     const FR = (!NEU && S.id === 'candy_pop') ? this._candyFriendsUpdate(directive, t) : null;
@@ -2314,7 +2356,8 @@ export class Renderer {
     const swayAmp = Math.max(0.1, Math.min(1, (Number(R?.sway) || 0.3) * 1.6)) * (VS.cast.swayMul ?? 0.5) * (1 + CH * 0.8) * (comp?.motionMul != null ? Math.max(0.25, Math.min(1.5, comp.motionMul * 1.6)) : 1);
     const react = { gx: D.gx, gy: D.gy, hunch: VS.cast.hunch * (gyv > 0.3 ? 0.2 : 1), swayMul: swayAmp, hood: !!VS.cast.hood, coat: VS.cast.coat, prop: VS.cast.prop === 'staff' ? 'staff' : null,
       wind: S.id === 'cinematic' ? 0.35 + 0.65 * voc : S.id === 'sad' ? 0.15 : 0.1, body: VS.cast.bright ? '#c94a8c' : (S.id === 'cozy' ? '#2a1a14' : null),
-      blanket: !NEU && (!!VS.cast.blanket || !!comp?.cozy), mug: !NEU && (!!VS.cast.mug || !!comp?.cozy) };
+      blanket: !NEU && (!!VS.cast.blanket || !!comp?.cozy || seated), mug: !NEU && (!!VS.cast.mug || !!comp?.cozy || seated), seated };
+    if (seated) { react.swayMul = Math.min(react.swayMul, 0.55); react.hunch = 0; react.wind = 0; }
     if (verb === 'walk') { D.wph += dt * 3.2; }
     if (FR) this._drawCandyFriends(ctx, w, h, FR, { x, gy, H, side, t, bph: D.bph, alpha: D.a, rim: `rgba(${grade.rim},0.95)`, energy: Math.min(1, Number(audio.energy) || 0) });
     const dr = drawPerformer(ctx, {
@@ -2322,14 +2365,15 @@ export class Renderer {
       look: 'wanderer', rim: (!NEU && S.id === 'ember_wasteland') ? 'rgba(255,168,76,0.98)' : `rgba(${grade.rim},0.95)`, lightSide: side, beatPh: verb === 'walk' ? D.wph : D.bph, move, moveFrom: D.from, moveMix: D.mix,
       facing: side, glow: (!NEU && S.id === 'ember_wasteland') ? Math.max(0.35, voc, this.kitPainter.lv?.x || 0, CH * 0.65) : voc * 0.5, react
     });
+    if (seated) try { drawPorchChairFront(ctx, this.art.map[art], D.a); } catch (_) { /* soft */ } // beta1: arms in front → sits IN the chair
     if (!NEU) try { this.kitPainter.drawFg(ctx, { ...kitInfo, hands: dr?.hands || null }); } catch (e) { artLog({ kitError: String(e && e.message || e) }); }
     this._figureAnchor = { x: dr.fx, y: (dr.headY + dr.chestY) * 0.5 };
     this._dreamFeet = [x, gy];
     const outfit = VS.cast.outfit + (S.kit?.figure?.costume ? `|${S.kit.figure.costume}` : '');
-    globalThis.__LS_CAST__ = { n: 1, move: D.move, walking: verb === 'walk', H: Math.round(H), style: S.id, extras: 0, row: 1, moves: [D.move] };
+    globalThis.__LS_CAST__ = { n: 1, move: D.move, walking: verb === 'walk' && !seated, seated, H: Math.round(H), style: S.id, extras: 0, row: 1, moves: [D.move] };
     artLog({
       castMove: D.logMove, castTrigger: D.logTrig, castTriggerAt: Math.round(D.trigAt), castMoveAt: Math.round(D.moveAt), castLatencyMs: D.lat,
-      castPose: D.move, castVerb: verb, castWalking: verb === 'walk', castWalkReason: verb === 'walk' ? walkReason : null, castLocomotion: !noLoco,
+      castPose: D.move, castVerb: verb, castWalking: verb === 'walk' && !seated, castSeated: seated, castWalkReason: verb === 'walk' ? walkReason : null, castLocomotion: !noLoco,
       castGaze: { x: Math.round(pos[0]), y: Math.round(pos[1]), target: D.cur.target || null, src: gsrc }, castOutfit: outfit,
       styleKitActive: this.kitPainter.active.slice(), kitTargets: Object.fromEntries(Object.entries(this.kitPainter.targets || {}).map(([k, v]) => [k, [Math.round(v[0]), Math.round(v[1])]])),
       startleCount: D.startles, startleSuppressed: D.suppressed, castNeutral: NEU, castJumps: D.jumps || 0, ...(NEU ? {} : { styleLock: S.id, styleSource: S.source, styleLatchedAt: S.latchedAt })

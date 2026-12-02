@@ -15,26 +15,26 @@
  * lyricStickExpire / sectionChangeId: when section TYPE or chorus.repeat changes,
  * Visual Engine / Lyrics Brain clear sticky last-good phrase (Quality gap 5).
  */
-import { NarrativeState } from './narrativeState.js?v=mood4';
-import { pickStyleFamily, styleKit, clampToStyle, isPresetInStyle, styleGrade, lockedWorlds, peakPresetsInStyle } from '../scene/styleFamilies.js?v=mood4';
+import { NarrativeState } from './narrativeState.js?v=beta2';
+import { pickStyleFamily, styleKit, clampToStyle, isPresetInStyle, styleGrade, lockedWorlds, peakPresetsInStyle } from '../scene/styleFamilies.js?v=beta2';
 /** Single-select live styles (bot 1 gate list). Anything else = Auto until Works Tester signs it off. */
 const LIVE_STYLE_CHIPS = ['cinematic', 'horror', 'sad'];
-import { ReactionDirector, actionForReaction } from './reaction.js?v=mood4';
-import { autoLook } from './autoLook.js?v=mood4';
-import { CompositionDirector } from './composition.js?v=mood4';
-import { lineAt, LYRIC_LED_BLOCKED, LYRIC_POOL_INTENSE, LYRIC_POOL_TENDER } from './lyricMood.js?v=mood4';
-import { VariationController } from './variation.js?v=mood4';
-import { ScaleDirector } from './scale.js?v=mood4';
-import { castFromConcept, modulateCast, planCastForSection } from './casting.js?v=mood4';
-import { resolveLibraryCast, applyRoleBinding, applyWeaponBinding, applyDanceIntent, ensureCastPresence } from './castLibrary.js?v=mood4';
-import { resolveGenreFamily, applyGenreDefaults, getGenreFamily } from './genreMap.js?v=mood4';
+import { ReactionDirector, actionForReaction } from './reaction.js?v=beta2';
+import { autoLook } from './autoLook.js?v=beta2';
+import { CompositionDirector } from './composition.js?v=beta2';
+import { lineAt, LYRIC_LED_BLOCKED, LYRIC_POOL_INTENSE, LYRIC_POOL_TENDER } from './lyricMood.js?v=beta2';
+import { VariationController } from './variation.js?v=beta2';
+import { ScaleDirector } from './scale.js?v=beta2';
+import { castFromConcept, modulateCast, planCastForSection } from './casting.js?v=beta2';
+import { resolveLibraryCast, applyRoleBinding, applyWeaponBinding, applyDanceIntent, ensureCastPresence } from './castLibrary.js?v=beta2';
+import { resolveGenreFamily, applyGenreDefaults, getGenreFamily } from './genreMap.js?v=beta2';
 import {
   dominantVibe, vibePackFamily, vibeLeadPresets, vibeForbiddenPresets, genreLeadPresets,
   genreForbiddenPresets, ladderLeadPresets, resolveLadder, isAggressiveVibe, ladderStepChanged,
   inferSpeechLikeFromRoles, readVibe, readMoment, STICKY_MS, PIN_HOLD_MS, ESCAPE_MS, AGGRESSION_THRESH,
   hardLockPresets, isHardLockPreset, softForbiddenUnderHard, isSoftForbiddenUnderHard
-} from './vibeCast.js?v=mood4';
-import { propsForConcept, buildMotifProps, mergeCallbackProp, attachWeaponToMotifProps } from './motifProps.js?v=mood4';
+} from './vibeCast.js?v=beta2';
+import { propsForConcept, buildMotifProps, mergeCallbackProp, attachWeaponToMotifProps } from './motifProps.js?v=beta2';
 
 const SECTION_INTENTS = {
   intro: {

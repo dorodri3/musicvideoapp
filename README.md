@@ -70,22 +70,21 @@ js/
 
 ## Run
 
-Served at `http://127.0.0.1:8765` (python http.server).  
-Phone tunnel: hard-refresh your Cloudflare quick tunnel URL after changes.
-
 ```bash
 cd /workspace/light-show
-python3 -m http.server 8765 --bind 127.0.0.1
+python3 scripts/serve.py 8765 127.0.0.1   # static server + no-cache for .js/.css/.html (dev only)
 ```
+
+The app is fully static (no backend). Beta notes, hosting facts, privacy and the planned public URL: see **BETA.md**.
+
+Public-beta config (feedback form URL) lives in **`js/config.js`**.
 
 ## Phone reload
 
-1. Ensure tunnel still points at `127.0.0.1:8765`.
-2. Open `https://illustration-ensures-studies-chris.trycloudflare.com`
-3. **Hard refresh** (iOS Safari: hold reload → Request Desktop Website off/on, or close tab and reopen; Android: clear cache / hard reload).
-4. Upload a known song → confirm Artist — Title + Lyrics found → optional fantasy → Generate.
-5. You should see large lyric phrases on screen; scenery shifts with lyric meaning and hits with drums/pads.
+1. Open the current phone link. After the public beta goes live it will be `https://dorodri3.github.io/musicvideoapp/` (add `?v=beta2` and hard-refresh after an update). Until then, use whatever local or review link you were given.
+2. **Hard refresh** once after an update (the `?v=` tag on the link also forces fresh modules).
+3. Upload a song → confirm Artist — Title + Lyrics found (or Instrumental) → optional fantasy → Generate.
 
 ## UX defaults
 
-Mood **Auto**, Fantasy style **Cinematic + Dreamlike**, Intensity **Moderate**, Lyrics/Characters on.
+Style **Auto only** (no mood/style selector — the song decides), Lyrics/Characters on.

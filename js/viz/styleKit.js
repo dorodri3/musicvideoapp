@@ -12,8 +12,8 @@
  *   resolveKit(id) — Worlds kit → { elements:Set<visualId>, never:Set, figure, drive, peakMax }
  *   applyStyleGrade(ctx,w,h,grade,opts) · KitPainter
  */
-import { styleKit as worldsStyleKit, styleComposition as worldsComposition } from '../scene/styleFamilies.js?v=mood4';
-import { drawBeast, drawChaosFar, drawChaosNear, drawHardShadow, drawHeavyFront, loudAmount } from './loudLayer.js?v=mood4';
+import { styleKit as worldsStyleKit, styleComposition as worldsComposition } from '../scene/styleFamilies.js?v=beta2';
+import { drawBeast, drawChaosFar, drawChaosNear, drawHardShadow, drawHeavyFront, loudAmount } from './loudLayer.js?v=beta2';
 
 export const STYLE_ALIAS = { happy_pop: 'candy_pop', happy: 'candy_pop', heavy_evil: 'ember_wasteland', heavy: 'ember_wasteland', cold_dread: 'horror', melancholy: 'sad' };
 export const normStyle = (id) => { const s = String(id || '').toLowerCase(); return STYLE_ALIAS[s] || s || null; };
@@ -428,7 +428,10 @@ export class KitPainter {
     const LA = loudAmount(CH) * SG;
     // polish6: loud FAR layer (dense chaos behind everything, figure zone kept clear)
     try { const fa = drawChaosFar(ctx, { style, L, lv, raw, t, st: this.st, CH, stormGain: SG, q: info.quality || 1, grade: g, blocked }); if (fa) act.push(...fa); } catch (_) { /* soft */ }
-    if (E.has('porchlamp')) { // cozy: a hanging porch lantern hung cleanly from the upper porch eave on the light side
+    const PL = globalThis.__LS_PORCH__ && Math.abs((globalThis.__LS_PORCH__.t ?? -9) - t) < 0.5 ? globalThis.__LS_PORCH__ : null; // beta1: live porch plate
+    if (E.has('porchlamp') && PL) { // beta1: the porch plate's own swinging lantern (porchLife.js) is the lamp — gaze targets it
+      T.lantern = PL.lantern; T.streetlamp = PL.lantern; act.push('porchlamp');
+    } else if (E.has('porchlamp')) { // cozy: a hanging porch lantern hung cleanly from the upper porch eave on the light side
       const lx = Math.max(w * 0.1, Math.min(w * 0.9, fx + s * H * 0.78)), ly = gy - H * 1.32;
       const topY = Math.min(h * 0.22, ly - H * 0.35);
       ctx.globalAlpha = 0.85; ctx.strokeStyle = 'rgb(28,18,12)'; ctx.lineWidth = Math.max(1.4, H * 0.011);
@@ -442,7 +445,7 @@ export class KitPainter {
       T.lantern = [lx, ly]; T.streetlamp = [lx, ly]; act.push('porchlamp');
     }
     if (E.has('window')) { // cozy: soft warm window bounce onto figure & floor (cached sprite)
-      const wx = fx - s * H * 0.9, wy = gy - H * 0.95, wr = H * 1.45;
+      const wx = PL ? PL.window[0] : fx - s * H * 0.9, wy = PL ? PL.window[1] + h * 0.08 : gy - H * 0.95, wr = PL ? h * 0.24 : H * 1.45; // beta1: from the real window
       ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = 0.24 + 0.14 * lv.b + 0.06 * lv.v;
       ctx.drawImage(_glowSpr('255,182,92', 0.35), wx - wr, wy - wr, wr * 2, wr * 2);
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;

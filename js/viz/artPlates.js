@@ -7,6 +7,8 @@
  * (backups kept as bg_procedural.jpg / fg_procedural.webp). Light particles
  * (rain / embers / fireflies / motes) ride on top where they help the painting.
  */
+import { drawPorchLife, drawPorchChairFront } from './porchLife.js?v=beta2';
+export { drawPorchChairFront };
 const BASE = new URL('../../assets/worlds/', import.meta.url).href;
 // pan: [from,to] fraction of the spare width (0 = left edge, 1 = right edge)
 // fx: particle overlay that suits the painting; ground: feet line (fraction of h), default 0.8
@@ -49,10 +51,11 @@ export const WORLD_GEO = {
   red_void: { gp: [[0, 0.72], [0.5, 0.7], [1, 0.72]], walk: [0.06, 0.94], focal: [[0.5, 0.33, 0.12], [0.5, 0.88, 0.1]], fh: 0.085, water: [0, 1, 0.74], birds: 'crows', accent: 'lightning', mist: '150,40,40' },
   dark_sparse: { gp: [[0, 0.86], [0.5, 0.81], [1, 0.86]], walk: [0.06, 0.94], focal: [[0.47, 0.2, 0.06], [0.6, 0.45, 0.06]], fh: 0.12, water: null, birds: 'crows', accent: 'lamp', mist: '190,205,230' },
   cathedral_space: { gp: [[0, 0.86], [0.5, 0.81], [1, 0.86]], walk: [0.08, 0.92], focal: [[0.48, 0.18, 0.12], [0.5, 0.55, 0.1]], fh: 0.12, water: null, birds: null, accent: 'rays', mist: '255,225,190' },
-  country_porch: { gp: [[0, 0.79], [0.5, 0.79], [1, 0.79]], walk: [0.34, 0.62], focal: [[0.34, 0.40, 0.14], [0.56, 0.59, 0.10]], fh: 0.135, water: null, birds: null, accent: 'lamp', mist: '255,205,148' },
-  cozy_autumn: { gp: [[0, 0.79], [0.5, 0.79], [1, 0.79]], walk: [0.34, 0.62], focal: [[0.34, 0.40, 0.14], [0.56, 0.59, 0.10]], fh: 0.135, water: null, birds: null, accent: 'lamp', mist: '255,205,148' }
+  // beta1: seat = the armchair the cozy dreamer sits in [u, feetV, hipV, H(plate frac)]; keep = screen-x band for the chair
+  country_porch: { gp: [[0, 0.79], [0.5, 0.79], [1, 0.79]], walk: [0.5, 0.75], focal: [[0.539, 0.465, 0.07], [0.717, 0.612, 0.05]], fh: 0.135, water: null, birds: null, accent: 'lamp', mist: '255,205,148', seat: [0.6375, 0.8, 0.722, 0.26], keep: 0.56, life: true },
+  cozy_autumn: { gp: [[0, 0.79], [0.5, 0.79], [1, 0.79]], walk: [0.5, 0.75], focal: [[0.539, 0.465, 0.07], [0.717, 0.612, 0.05]], fh: 0.135, water: null, birds: null, accent: 'lamp', mist: '255,205,148', seat: [0.6375, 0.8, 0.722, 0.26], keep: 0.56, life: true }
 };
-const VER = 'mood4';
+const VER = 'beta2'; // beta1: new cozy porch plate (window/lantern/armchair cluster) — bump busts the cached jpg
 const PLATE_ALPHA = 1.0;
 const XFADE = 1.6;
 /** art7 (QA-0350): hard→hard world swaps (storm → red_void …) looked muddy/ghosted as a 1.6s
@@ -65,6 +68,8 @@ function load(src) {
   const img = new Image();
   img.decoding = 'async';
   img.src = src;
+  // beta1: decode off the main thread during setup/scan so the first plate frame isn't a ~100ms sync decode
+  try { img.decode?.().catch(() => {}); } catch (_) { /* old browsers: decode on first draw */ }
   return img;
 }
 function get(id) {
@@ -205,6 +210,11 @@ export class ArtPlates {
       if (curOk) this._drawWorld(ctx, this.cur, w, h, t, (prevOk ? smooth(this.mix) : 1) * PLATE_ALPHA);
       this.dominant = (prevOk && this.mix < 0.5) ? this.prev : this.cur;
     }
+    // beta1: Cozy porch living motion (lantern sway + flicker, curtains in the breeze, mug steam, bulb twinkle)
+    for (const [pid, pa] of [[this.prev, prevOk && this.mix < 1 ? 1 - smooth(this.mix) : 0], [this.cur, curOk ? (prevOk && this.mix < 1 ? smooth(this.mix) : 1) : 0]]) {
+      if (!pid || pa < 0.02 || !WORLD_GEO[pid]?.life) continue;
+      try { this.life = drawPorchLife(ctx, this.map[pid], t, { alpha: pa, reduceMotion, vocals: this.ag?.lv?.vocals || 0, pads: this.ag?.lv?.pads || 0 }); } catch (_) { /* soft */ }
+    }
     // Soft-clipped energy lift: soft-light, capped low (never sustained white)
     const lift = (this.hard ? 0.12 : 0.1) * this.pulse + 0.1 * (this.push / pushMax);
     if (lift > 0.01) {
@@ -307,8 +317,9 @@ export class ArtPlates {
         ctx.globalAlpha = 0.85 * fl * a; ctx.strokeStyle = 'rgb(235,230,255)'; ctx.lineWidth = 1.6; ctx.stroke();
       }
     } else if (ACC === 'neon' || ACC === 'lamp' || ACC === 'flare') {
-      const flick = ac * (0.55 + 0.45 * Math.sin(t * 23) * Math.sin(t * 7.3)) + 0.15 * A.burst;
       const warmLamp = id === 'country_porch' || id === 'cozy_autumn';
+      const flick = warmLamp ? ac * (0.7 + 0.3 * Math.sin(t * 2.1) * Math.sin(t * 0.9)) * 0.8 + 0.08 * A.burst // beta1: cozy lamp breathes, never flickers fast
+        : ac * (0.55 + 0.45 * Math.sin(t * 23) * Math.sin(t * 7.3)) + 0.15 * A.burst;
       const col = G.accent === 'neon' ? (i) => (i ? 'rgba(80,190,255,' : 'rgba(255,60,200,') : G.accent === 'lamp' ? () => (warmLamp ? 'rgba(255,190,105,' : 'rgba(200,225,255,') : () => 'rgba(255,120,40,';
       G.focal.forEach((f, i) => {
         if (G.accent === 'lamp' && i === 0) return; // the moon doesn't flicker

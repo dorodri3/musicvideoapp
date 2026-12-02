@@ -2,8 +2,8 @@ import {
   resolveExplicitGenre,
   leanGenreFromAudio,
   HARSH_PROTECTED
-} from './genreFamily.js?v=mood4';
-import { perceivedLoudness, relativeLoudness } from './songScan.js?v=mood4';
+} from './genreFamily.js?v=beta2';
+import { perceivedLoudness, relativeLoudness } from './songScan.js?v=beta2';
 
 /**
  * Audio analyzer: RMS, peak, centroid, flux, bass/mid/treble,

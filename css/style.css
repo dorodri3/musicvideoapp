@@ -450,3 +450,28 @@ body.immersive #show-screen {
 .styles-toggle:hover, .styles-toggle:focus { opacity: 1; }
 .overlay-btns button { font-size: 12px; padding: 4px 10px; opacity: .7; }
 .styles-toggle { pointer-events: auto; min-height: 32px; }
+
+/* beta1: boot/compat banner (js/boot-guard.js) — calm, readable, never a flash */
+#boot-banner, .boot-banner {
+  position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 9999;
+  padding: 12px 14px; border-radius: 10px; background: rgba(40, 22, 14, 0.94); color: #ffe6cc;
+  border: 1px solid rgba(255, 190, 120, 0.45); font: 15px/1.4 system-ui, -apple-system, sans-serif; text-align: center;
+}
+#boot-banner[hidden] { display: none; }
+
+
+/* beta2: setup-only legal footer — never painted over the show canvas */
+.setup-footer {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.setup-footer .hint { margin-top: 8px; line-height: 1.45; }
+.setup-footer a {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.setup-footer a:hover,
+.setup-footer a:focus { color: var(--text); }
+#feedback-wrap[hidden] { display: none; }

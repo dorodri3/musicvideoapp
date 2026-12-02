@@ -1,6 +1,0 @@
-repo=https://github.com/dorodri3/musicvideoapp
-commit=844ebb010e32d28947957cca7cfc372334acdfbf
-code_commit=ed77231e33494888e3077eaa0da06ef4f77420b8
-head=844ebb010e32d28947957cca7cfc372334acdfbf
-pushed=2026-11-25T05:00:04-08:00
-note=SIGN-OFF QA-20261125-0456 mood4 full tree; code_commit is the app change, later commits only record SHAs

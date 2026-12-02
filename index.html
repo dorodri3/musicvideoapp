@@ -6,9 +6,20 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>Light Show — Imagined Movie</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="css/style.css?v=mood4" />
+  <script>
+    (function () {
+      var p = location.pathname;
+      if (p && p !== '/' && !p.endsWith('/') && p.split('/').pop().indexOf('.') === -1) {
+        location.replace(p + '/' + location.search + location.hash);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=beta2" />
+  <script src="js/boot-guard.js?v=beta2"></script>
 </head>
 <body>
+  <noscript><div id="boot-banner-nojs" class="boot-banner" role="alert">Light Show needs JavaScript turned on.</div></noscript>
+  <div id="boot-banner" role="alert" hidden></div>
   <div id="setup-screen">
     <div class="setup-inner">
       <h1>Light Show</h1>
@@ -28,6 +39,7 @@
         </div>
         <div id="audio-label">No audio selected</div>
         <p id="upload-hint" class="hint">If the picker looks empty, choose Files and any mp3/m4a/wav.</p>
+        <p id="privacy-hint" class="hint">Your song stays on your device. Only the artist and title are sent to LRCLIB to look up lyrics.</p>
 
         <div id="song-card" class="song-card hidden">
           <div id="song-card-title" class="song-card-title">—</div>
@@ -72,6 +84,11 @@
 
       <button type="button" class="primary" id="btn-generate">Generate show</button>
       <div id="status-line"></div>
+
+      <footer class="setup-footer">
+        <p id="lyrics-credit" class="hint">Lyrics via <a href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a> (lrclib.net). Lyrics belong to their respective owners; shown for personal, non-commercial preview only.</p>
+        <p id="feedback-wrap" class="hint" hidden><a id="feedback-link" target="_blank" rel="noopener noreferrer">Send feedback</a></p>
+      </footer>
     </div>
   </div>
 
@@ -91,6 +108,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=mood4"></script>
+  <script type="module" src="js/main.js?v=beta2"></script>
 </body>
 </html>

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate warm, painterly country_porch/bg.jpg (1280x720) — rich warm clustered porch/interior detail, center clear for figure."""
+"""Generate warm, painterly country_porch/bg.jpg (1280x720) — rich warm clustered porch/interior detail.
+beta1: phone-width cluster (window | hanging-lantern hook | armchair the dreamer SITS in | side table + mug | bookcase)
+all inside u≈0.50..0.75 so a portrait phone sees it; no painted lantern/steam/curtains (porchLife.js animates them);
+the backless bench is gone; the cat sleeps on the rug."""
 import os, math, random
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -70,7 +73,7 @@ for _ in range(90):
     by = rng.randint(fy0 + 4, H - 4)
     draw.line([(bx, by), (bx + rng.randint(25, 65), by + rng.randint(-3, 3))], fill=(120, 72, 40, 65), width=2)
 
-rug_cx, rug_cy = int(W * 0.50), int(H * 0.895)
+rug_cx, rug_cy = int(W * 0.60), int(H * 0.895)
 for rad_x, rad_y, col in [
     (176, 54, (118, 56, 30, 225)),
     (152, 46, (172, 104, 54, 225)),
@@ -81,8 +84,8 @@ for rad_x, rad_y, col in [
 ]:
     draw.ellipse([rug_cx - rad_x, rug_cy - rad_y, rug_cx + rad_x, rug_cy + rad_y], fill=col)
 
-# 5. Warm lit 6-pane cottage window (left-center u=0.335..0.455)
-win_l, win_t, win_r, win_b = int(W * 0.335), int(H * 0.32), int(W * 0.455), int(H * 0.60)
+# 5. Warm lit 6-pane cottage window (beta1: u=0.500..0.578, beside the armchair)
+win_l, win_t, win_r, win_b = int(W * 0.500), int(H * 0.335), int(W * 0.578), int(H * 0.595)
 win_cx, win_cy = (win_l + win_r) // 2, (win_t + win_b) // 2
 
 glow_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
@@ -101,8 +104,10 @@ for py in range(win_t, win_b):
     c = lerp_col((252, 202, 110), (226, 138, 56), ty * 0.88)
     draw.line([(win_l, py), (win_r, py)], fill=c + (255,))
 draw.ellipse([win_cx - 32, win_t + 36, win_cx + 32, win_b - 22], fill=(255, 224, 150, 118))
-draw.polygon([(win_l, win_t), (win_l + 30, win_t), (win_l + 16, win_b), (win_l, win_b)], fill=(138, 64, 34, 215))
-draw.polygon([(win_r, win_t), (win_r - 30, win_t), (win_r - 16, win_b), (win_r, win_b)], fill=(138, 64, 34, 215))
+# beta1: curtain rod only — the curtains themselves move in porchLife.js
+draw.rectangle([win_l - 26, win_t - 26, win_r + 26, win_t - 21], fill=(34, 19, 12, 255))
+for ex in (win_l - 28, win_r + 28):
+    draw.ellipse([ex - 5, win_t - 28, ex + 5, win_t - 18], fill=(46, 26, 15, 255))
 mx = (win_l + win_r) // 2
 draw.rectangle([mx - 4, win_t, mx + 4, win_b], fill=(44, 24, 15, 255))
 for my in [win_t + (win_b - win_t) // 3, win_t + 2 * (win_b - win_t) // 3]:
@@ -119,30 +124,29 @@ draw.polygon([(sh_r - 28, sh_y - 20), (sh_r - 8, sh_y - 20), (sh_r - 11, sh_y), 
 for lx, ly in [(-24, -24), (-16, -28), (-10, -22), (-20, -18), (-6, -12), (-4, 2), (-10, 12)]:
     draw.ellipse([sh_r + lx - 6, sh_y + ly - 4, sh_r + lx + 6, sh_y + ly + 4], fill=(82, 118, 62, 235))
 
-# Small side bench + woven basket under window (u=0.35..0.44)
-draw.rectangle([win_l + 8, fy0 - 38, win_r - 8, fy0 - 30], fill=(64, 35, 20, 255))
-draw.rectangle([win_l + 14, fy0 - 30, win_l + 22, fy0 + 2], fill=(48, 26, 15, 255))
-draw.rectangle([win_r - 22, fy0 - 30, win_r - 14, fy0 + 2], fill=(48, 26, 15, 255))
-# Woven knit pillow on bench
-draw.rounded_rectangle([win_l + 18, fy0 - 54, win_l + 54, fy0 - 36], radius=6, fill=(182, 102, 54, 240))
+# beta1: no bench (QA-0456: the figure read as standing on a backless bench) — a low woven basket with a rolled throw
+bas_l, bas_r = win_l + 14, win_l + 62
+draw.rounded_rectangle([bas_l - 2, fy0 - 40, bas_r + 2, fy0 - 32], radius=5, fill=(206, 150, 92, 240))  # rolled throw on top
+draw.rounded_rectangle([bas_l, fy0 - 34, bas_r, fy0 + 2], radius=6, fill=(122, 78, 42, 255))
+for wy in range(fy0 - 30, fy0, 6):
+    draw.line([(bas_l + 3, wy), (bas_r - 3, wy)], fill=(84, 50, 26, 200), width=2)
 
 # 6b. Right wall: framed warm prints + rustic bookshelf/cupboard (u=0.55..0.74)
 # Framed warm botanical prints above side table (u=0.54..0.66)
-for fx0, fy_top, fw, fh in [(int(W * 0.545), int(H * 0.34), 48, 60), (int(W * 0.592), int(H * 0.32), 54, 68)]:
+for fx0, fy_top, fw, fh in [(int(W * 0.360), int(H * 0.36), 48, 60), (int(W * 0.410), int(H * 0.34), 54, 68)]:
     draw.rectangle([fx0, fy_top, fx0 + fw, fy_top + fh], fill=(48, 26, 16, 255))
     draw.rectangle([fx0 + 6, fy_top + 6, fx0 + fw - 6, fy_top + fh - 6], fill=(214, 168, 112, 240))
     draw.ellipse([fx0 + 13, fy_top + 14, fx0 + fw - 13, fy_top + fh - 14], fill=(158, 92, 48, 200))
 
 # Side table + steaming mug + glowing table lamp (u=0.555..0.592)
-tbl_cx, tbl_y = int(W * 0.568), int(H * 0.65)
+tbl_cx, tbl_y = int(W * 0.706), int(H * 0.65)
 draw.rectangle([tbl_cx - 34, tbl_y, tbl_cx + 34, tbl_y + 9], fill=(64, 36, 20, 255))
 draw.rectangle([tbl_cx - 6, tbl_y + 9, tbl_cx + 6, fy0 + 2], fill=(46, 25, 14, 255))
 draw.polygon([(tbl_cx - 20, fy0 + 2), (tbl_cx + 20, fy0 + 2), (tbl_cx + 10, fy0 - 8), (tbl_cx - 10, fy0 - 8)], fill=(46, 25, 14, 255))
 mug_x, mug_y = tbl_cx - 14, tbl_y - 16
 draw.rounded_rectangle([mug_x - 8, mug_y, mug_x + 8, tbl_y], radius=3, fill=(196, 114, 68, 255))
 draw.arc([mug_x + 5, mug_y + 3, mug_x + 14, mug_y + 13], -90, 90, fill=(196, 114, 68, 255), width=2)
-for sx in (-3, 1, 5):
-    draw.arc([mug_x + sx - 4, mug_y - 24, mug_x + sx + 4, mug_y - 2], 40, 220, fill=(248, 226, 195, 130), width=2)
+# beta1: steam rises live (porchLife.js)
 lmp_x = tbl_cx + 15
 draw.rectangle([lmp_x - 3, tbl_y - 18, lmp_x + 3, tbl_y], fill=(76, 52, 34, 255))
 draw.polygon([(lmp_x - 16, tbl_y - 17), (lmp_x + 16, tbl_y - 17), (lmp_x + 10, tbl_y - 36), (lmp_x - 10, tbl_y - 36)], fill=(238, 178, 96, 245))
@@ -159,14 +163,16 @@ draw.rectangle([ch_r - 24, ch_b - 16, ch_r - 16, ch_b + 2], fill=(42, 22, 14, 25
 draw.rounded_rectangle([ch_l + 22, ch_t + 8, ch_l + 56, ch_b - 42], radius=8, fill=(198, 132, 74, 235))
 for stripe in range(ch_t + 18, ch_b - 48, 12):
     draw.line([(ch_l + 24, stripe), (ch_l + 54, stripe)], fill=(156, 78, 42, 185), width=2)
-cat_x, cat_y = (ch_l + ch_r) // 2 + 8, ch_b - 46
+cat_x, cat_y = int(W * 0.548), int(H * 0.872)  # beta1: asleep on the rug, the seat is the dreamer's
+draw.ellipse([cat_x - 23, cat_y - 6, cat_x + 21, cat_y + 15], fill=(40, 22, 13, 150))  # soft contact shadow
+draw.ellipse([cat_x - 18, cat_y - 12, cat_x + 18, cat_y + 12], fill=(52, 28, 16, 255))  # dark outline so it reads on the rug
 draw.ellipse([cat_x - 16, cat_y - 10, cat_x + 16, cat_y + 10], fill=(192, 102, 46, 255))
 draw.ellipse([cat_x - 20, cat_y - 8, cat_x - 4, cat_y + 7], fill=(208, 116, 56, 255))
 draw.polygon([(cat_x - 18, cat_y - 6), (cat_x - 15, cat_y - 14), (cat_x - 11, cat_y - 7)], fill=(192, 102, 46, 255))
 draw.polygon([(cat_x - 10, cat_y - 7), (cat_x - 7, cat_y - 14), (cat_x - 5, cat_y - 6)], fill=(192, 102, 46, 255))
 
 # Tall warm wooden bookcase on far right of viewport (u=0.682..0.755)
-bk_l, bk_r, bk_t, bk_b = int(W * 0.684), int(W * 0.752), int(H * 0.35), int(H * 0.79)
+bk_l, bk_r, bk_t, bk_b = int(W * 0.748), int(W * 0.816), int(H * 0.35), int(H * 0.79)
 draw.rectangle([bk_l, bk_t, bk_r, bk_b], fill=(46, 25, 15, 255))
 draw.rectangle([bk_l + 6, bk_t + 8, bk_r - 6, bk_b - 8], fill=(66, 36, 21, 255))
 for sy in [bk_t + 68, bk_t + 138, bk_t + 208, bk_t + 278]:
@@ -181,10 +187,9 @@ for sy in [bk_t + 68, bk_t + 138, bk_t + 208, bk_t + 278]:
         bx += bw + 2
 
 # 7. Hanging warm porch lantern on left-center (u=0.292)
-lan_x, lan_y = int(W * 0.292), int(H * 0.35)
-draw.line([(lan_x, int(H * 0.22)), (lan_x, lan_y - 14)], fill=(28, 16, 10, 240), width=3)
-draw.rounded_rectangle([lan_x - 12, lan_y - 12, lan_x + 12, lan_y + 18], radius=4, fill=(38, 22, 14, 255))
-draw.rounded_rectangle([lan_x - 8, lan_y - 6, lan_x + 8, lan_y + 12], radius=3, fill=(255, 206, 118, 245))
+# beta1: the lantern swings live (porchLife.js); only its eave hook is painted (u=0.617)
+hk_x = 790  # u=0.617, above the armchair's left shoulder
+draw.rectangle([hk_x - 6, int(H * 0.232), hk_x + 6, int(H * 0.244)], fill=(30, 17, 10, 255))
 
 # 8. Warm festoon string lights along porch eave (y ~ 0.23..0.28)
 bulb_layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
@@ -208,7 +213,7 @@ for _ in range(36000):
         px[gx + ox, gy] = (max(0, min(255, r + d)), max(0, min(255, g + d)), max(0, min(255, b + d)))
 
 img = img.filter(ImageFilter.GaussianBlur(0.8))
-out_dir = '/workspace/light-show/assets/worlds/country_porch'
+out_dir = os.environ.get('PORCH_OUT', '/workspace/light-show/assets/worlds/country_porch')
 os.makedirs(out_dir, exist_ok=True)
 img.save(os.path.join(out_dir, 'bg.jpg'), 'JPEG', quality=92)
 print('Saved:', os.path.join(out_dir, 'bg.jpg'), img.size)

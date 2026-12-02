@@ -4,7 +4,8 @@
  * Candidates scored by duration + name similarity; prefers synced lyrics.
  * Lyrics Brain idgate (20261019): song-ID sanity gate (rules 1-4) + offline .lrc fallback.
  */
-import { cleanTitle, cleanArtist } from '../song/identity.js?v=mood4';
+import { cleanTitle, cleanArtist } from '../song/identity.js?v=beta2';
+import { APP_BASE } from '../config.js?v=beta2';
 
 const TIMESTAMP_RE = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 const LRC_LINE_RE = /^((?:\[\d{1,2}:\d{2}(?:\.\d{1,3})?\])+)\s*(.*)$/;
@@ -14,7 +15,7 @@ const DEFAULT_TIMEOUT_MS = 10000;
 // Lyrics Brain idgate: song-ID sanity gate + offline .lrc fallback (see gate helpers below)
 const GATE_SEARCH_TIMEOUT_MS = 5000;
 const OFFLINE_TIMEOUT_MS = 3000;
-/** Offline .lrc folders, relative to the page (served app root). */
+/** Offline .lrc folders, relative to APP_BASE (the served app root, including /musicvideoapp/). */
 export const OFFLINE_LRC_DIRS = ['lyrics/'];
 export const SCENIC_STATUS = 'Instrumental / no matching lyrics: scenic mode';
 
@@ -607,6 +608,7 @@ export class LyricsParser {
       add(title.replace(/\s+/g, '_'));
     }
     const base = this.offlineBase
+      || APP_BASE
       || (doc?.baseURI)
       || (typeof location !== 'undefined' ? location.href : null);
     if (base) {

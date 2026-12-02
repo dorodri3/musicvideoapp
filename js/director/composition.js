@@ -5,7 +5,7 @@
  * and picks quiet vs loud with hysteresis, switching only at section boundaries (no mid-phrase flicker).
  * Visual reads directive.composition.
  */
-import { styleComposition } from '../scene/styleFamilies.js?v=mood4';
+import { styleComposition } from '../scene/styleFamilies.js?v=beta2';
 
 const FOCAL_U = { edge: 0.15, thirds: 0.64, center: 0.5, scattered: 0.5 };
 const COLOR = { // drives grade intent where Worlds' table is prose
@@ -55,8 +55,9 @@ export class CompositionDirector {
     // Audio Pulse mood3 contract: canonical song-relative loudness. Live frame sectionLoudness (scan-mapped, 1.5s smoothed)
     // wins; else the scan section's own loudness at t; 'live' source (mic, rolling 60s) is blended with our history.
     const SL = Number.isFinite(+s.loudness) && s.loudness != null ? Math.max(0, Math.min(1, +s.loudness)) : null;
-    const secL = (() => { const S = s.scan && s.scan.ok !== false && Array.isArray(s.scan.sections) ? s.scan.sections : null;
-      if (!S) return null; const x = S.find(q => t >= q.start && t < q.end); return x && Number.isFinite(+x.loudness) ? +x.loudness : null; })();
+    const secX = (() => { const S = s.scan && s.scan.ok !== false && Array.isArray(s.scan.sections) ? s.scan.sections : null;
+      if (!S) return null; const x = S.find(q => t >= q.start && t < q.end); return x && Number.isFinite(+x.loudness) ? x : null; })();
+    const secL = secX ? +secX.loudness : null;
     let rel, relSrc;
     if (SL != null && s.loudSrc !== 'live') { rel = SL; relSrc = 'sectionLoudness'; }
     else if (secL != null) { rel = secL; relSrc = 'scan.section.loudness'; }
@@ -69,13 +70,20 @@ export class CompositionDirector {
     // thresholds on the loudness scale (Audio: quiet <=0.3, loud >=0.8); hysteresis band between
     const canon = relSrc === 'sectionLoudness' || relSrc === 'scan.section.loudness';
     const ON = canon ? 0.75 : 0.66, OFF = canon ? 0.45 : 0.5;
-    const want = this.mode === 'loud' ? (rel >= OFF ? 'loud' : 'quiet') : (rel >= ON ? 'loud' : 'quiet');
+    // beta1 (QA-0456 watch: Cullah loud only on its last chorus): live 1.5s loudness wobbles around ON inside a
+    // genuinely loud chorus (Cullah 97–139s: scan loudness 0.83, strong) and never holds the 3s dwell. A scan section that
+    // is strong AND at/above ON on the song's own scale is a loud section: it holds loud unless the live level falls
+    // well into the quiet band (a real breakdown). Quiet sections still need the live level to earn loud.
+    const secLoud = canon && secX && !!secX.strong && secL >= ON;
+    this.secLoud = secLoud;
+    const want = secLoud ? (rel >= OFF - 0.12 ? 'loud' : 'quiet')
+      : this.mode === 'loud' ? (rel >= OFF ? 'loud' : 'quiet') : (rel >= ON ? 'loud' : 'quiet');
     const now = +s.now || 0;
     const secKey = sr ? 'scan' + sr.idx : s.sectionId;
     if (want !== this.wantMode) { this.wantMode = want; this.wantSince = now; }
     // clear reads (<=0.3 calm, >=0.8 loud) commit in 1s; band values need 3s; a seek/jump re-decides at once
     const jump = this.lastT != null && Math.abs(t - this.lastT) > 2; this.lastT = t;
-    const clear = canon && (rel <= 0.3 || rel >= 0.8);
+    const clear = canon && (rel <= 0.3 || rel >= 0.8 || (secLoud && want === 'loud'));
     const dwell = clear ? 1000 : 3000;
     if (this.mode == null || jump || secKey !== this.secId || (want !== this.mode && now - this.wantSince >= dwell)) { this.mode = want; this.secId = secKey; }
     const loud = this.mode === 'loud';
@@ -103,7 +111,7 @@ export class CompositionDirector {
       horizonTilt: loud ? (ex.horizonTilt || 0) : 0, crack: loud ? (ex.crack || 0) : 0, note: ex.note || '',
       ...col,
       fauna: !(look === 'sad' || look === 'horror'), warmLight: layout === 'cozy' || look === 'cinematic' || look === 'candy_pop',
-      why: `${look}${s.variant ? '+' + s.variant : ''}/${this.mode} rel=${rel.toFixed(2)}(${this.relSrc}) i=${intensity.toFixed(2)} chaos=${chaos.toFixed(2)}${sr ? ' scanSec=' + sr.idx : ''}`
+      why: `${look}${s.variant ? '+' + s.variant : ''}/${this.mode}${this.secLoud ? '(secLoud)' : ''} rel=${rel.toFixed(2)}(${this.relSrc}) i=${intensity.toFixed(2)} chaos=${chaos.toFixed(2)}${sr ? ' scanSec=' + sr.idx : ''}`
     };
   }
 }
