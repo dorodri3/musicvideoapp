@@ -7,7 +7,7 @@
  * (backups kept as bg_procedural.jpg / fg_procedural.webp). Light particles
  * (rain / embers / fireflies / motes) ride on top where they help the painting.
  */
-import { drawPorchLife, drawPorchChairFront } from './porchLife.js?v=beta2';
+import { drawPorchLife, drawPorchChairFront } from './porchLife.js?v=beta5b';
 export { drawPorchChairFront };
 const BASE = new URL('../../assets/worlds/', import.meta.url).href;
 // pan: [from,to] fraction of the spare width (0 = left edge, 1 = right edge)

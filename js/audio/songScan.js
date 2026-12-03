@@ -1,4 +1,4 @@
-import { resolveExplicitGenre } from './genreFamily.js?v=beta2';
+import { resolveExplicitGenre } from './genreFamily.js?v=beta5b';
 
 /**
  * Full-song PRE-SCAN (Audio Pulse, mood3).
@@ -6,24 +6,34 @@ import { resolveExplicitGenre } from './genreFamily.js?v=beta2';
  * instead of guessing from a quiet intro. Contract: ./ROLES.md § "Song pre-scan".
  *
  * Same code path in browser and node harness: analyzePCM(channels, sampleRate).
- * Coarse: mono downmix → integer decimation to ~22 kHz → 1024-pt FFT, hop 512
- * (~23 ms). Yields to the event loop every chunk so the UI never hangs.
- * If the projected time (decode + analysis) would blow budgetMs (default 2800),
- * it analyzes ~30 s as six evenly spread 5 s slices → scan.mode = 'sampled30'
- * (sections then come from a coarse whole-song RMS pass).
+ * Coarse: mono 22.05 kHz → 1024-pt FFT, hop 512 (~23 ms).
+ * beta5: browsers decode at 22.05 kHz (OfflineAudioContext) and analyse the WHOLE song in a Web Worker
+ * (scanSong). Only if the projected analysis exceeds budgetMs (worker 24 s / main thread 9 s) does it analyse
+ * 12 evenly spread 5 s slices → scan.mode = 'sampled' (sections then come from a coarse whole-song RMS pass).
+ * World evidence (heavy / power / ember / soft) is gain-invariant: see ROLES.md § beta5.
  */
 
-export const SONGSCAN_VERSION = 'songscan-mood3-1';
+export const SONGSCAN_VERSION = 'songscan-beta5b-1';
 
 const TARGET_SR = 22050;
 const WIN = 1024;
 const HOP = 512;
 const CHUNK_FRAMES = 192;
+/** beta5 phone path: the full song is the default everywhere. Sampled only if the projected analysis exceeds these. */
+export const MAIN_BUDGET_MS = 9000;     // main-thread fallback (chunked, yields every ~192 frames)
+export const WORKER_BUDGET_MS = 24000;  // Web Worker (UI thread untouched; progress shown)
+export const SAMPLED_SLICES = 12;       // fallback: 12 evenly spread 5 s slices (60 s)
 
 const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
 /** Minimum p90−p10 span so a flat/mastered song doesn't explode relative loudness. */
-export const LOUDNESS_MIN_SPAN = 0.06;
+export const LOUDNESS_MIN_SPAN = 0.025; // beta5: ≈1.75 dB on the −70..0 dB songLoudness scale (was 0.06 ≈ 1.3 dB on the old 22 dB scale)
+
+/** beta5 sound-only world lines (calibrated scale; see ROLES.md § beta5 routing). */
+export const EMBER_ON = 0.5;      // scan.ember >= this: Heavy (ember_wasteland), always, whatever tags/lyrics say
+export const EMBER_CLOSE = 0.4;   // [0.4, 0.5): too close to call on sound; identity (tag/lyric) may break the tie
+const HEAVY_RAW_LINE = 0.37;
+const POWER_GM_LINE = 0.45;
 
 /**
  * RMS loudness 0..1 (dB-mapped: −30 dBFS → 0, −8 dBFS → 1).
@@ -33,6 +43,16 @@ export const LOUDNESS_MIN_SPAN = 0.06;
 export function perceivedLoudness(rms) {
   const db = 20 * Math.log10(Math.max(0, rms) + 1e-6);
   return clamp01((db + 30) / 22);
+}
+
+/**
+ * beta5 SONG-LOUDNESS scale 0..1 = linear dBFS over −70..0 (no −30 dB floor any more: a quiet piano or a file
+ * turned down 14 dB used to clamp to 0 and read flat). Canonical scale for energyP10/P50/P90, sections[].loudness
+ * and live sectionLoudness. Only ratios to the song's own p10..p90 are meaningful, so the result is gain-invariant.
+ */
+export function songLoudness(rms) {
+  const db = 20 * Math.log10(Math.max(0, rms) + 1e-6);
+  return clamp01((db + 70) / 70);
 }
 
 /** Perceived 1s energy used by energyMean (loudness + spectral activity). */
@@ -48,6 +68,17 @@ export function relativeLoudness(energy, p10, p90, minSpan = LOUDNESS_MIN_SPAN) 
   const span = Math.max(minSpan, hi - lo);
   return clamp01(((Number(energy) || 0) - lo) / span);
 }
+
+/** beta5b: soft-knee cap. Values <= 0.5 are unchanged (so cozy quiet/mid builds stay intact).
+ * Values above 0.5 are compressed so the peak lands at `ceil` (0.62 for clearly soft songs),
+ * which stays under Scene's loud line (0.75). A straight multiply was flattening the whole curve ~38%. */
+export function applyLoudnessCeiling(L, ceil = 1) {
+  const v = clamp01(+L || 0);
+  const c = clamp01(Number.isFinite(+ceil) ? +ceil : 1);
+  if (c >= 1) return v;
+  return v <= 0.5 ? v : 0.5 + (v - 0.5) * (c - 0.5) / 0.5;
+}
+
 const nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 // Yield to the event loop between chunks (MessageChannel: no 4 ms timer clamp)
 const yieldTick = (() => {
@@ -142,7 +173,8 @@ const mean = (a, s = 0, e = a.length) => {
 export async function analyzePCM(channels, sampleRate, opts = {}) {
   const t0 = opts.startedAt ?? nowMs();
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
-  const budgetMs = opts.budgetMs ?? 2800; // incl. decode time when startedAt is passed
+  const budgetMs = opts.budgetMs ?? MAIN_BUDGET_MS; // analysis-only projection (beta5)
+  let scanProjectedMs = null;
   const { pcm, sr } = await downmix(channels, sampleRate);
   const duration = pcm.length / sr;
   if (!(duration >= 3)) {
@@ -179,7 +211,7 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
   const sliceFrames = Math.floor((5 * sr) / HOP);
   const sampledPlan = () => {
     const out = [];
-    const nS = 6;
+    const nS = SAMPLED_SLICES; // beta5: 12 x 5 s (was 6): sectional metal needs more of the song
     const lo = Math.floor(totalFrames * 0.05), hi = Math.floor(totalFrames * 0.95) - sliceFrames;
     for (let i = 0; i < nS; i++) {
       const st = Math.max(0, Math.round(lo + ((hi - lo) * i) / (nS - 1)));
@@ -187,7 +219,7 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
     }
     return out;
   };
-  let mode = opts.forceWindow ? 'sampled30' : 'full';
+  let mode = opts.forceWindow ? 'sampled' : 'full';
   let plan = mode === 'full' ? [[0, totalFrames]] : sampledPlan();
   const flat = (pl) => {
     let len = 0; for (const [a0, b0] of pl) len += Math.max(0, b0 - a0);
@@ -201,14 +233,23 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
   const F = {
     rms: new Float32Array(totalFrames), flux: new Float32Array(totalFrames), lowFlux: new Float32Array(totalFrames),
     centroid: new Float32Array(totalFrames), flat: new Float32Array(totalFrames), hiRatio: new Float32Array(totalFrames),
-    lowRatio: new Float32Array(totalFrames)
+    lowRatio: new Float32Array(totalFrames),
+    // beta4: band shares + sub-band flatness (guitar-wall signature)
+    rA: new Float32Array(totalFrames), rB: new Float32Array(totalFrames), rC: new Float32Array(totalFrames), rD: new Float32Array(totalFrames),
+    flatB: new Float32Array(totalFrames), flatC: new Float32Array(totalFrames)
   };
   const magA = new Float32Array(nb), magB = new Float32Array(nb);
-  const scale = 1 / (WIN / 4);
+  // beta5 gain-invariance: spectral flux is a log-magnitude difference and log1p() is linear near zero, so a file turned
+  // down 10-14 dB read 'less active' (Clegg -10 dB -> calm -> electronic -> wrong world). Normalise the SPECTRAL path to the
+  // song's own level (p90 of the coarse 1 s RMS -> -11 dBFS). RMS / loudness stay absolute (energy, loudDense, percentiles).
+  const refDb = (() => { const a = Array.from(blockRms, (r) => 20 * Math.log10(r + 1e-6)).sort((x, y) => x - y); return a.length ? a[Math.floor(0.9 * (a.length - 1))] : -11; })();
+  const specGain = Math.min(300, Math.max(1 / 30, Math.pow(10, (-11 - refDb) / 20)));
+  const scale = specGain / (WIN / 4);
   let n = 0;
   const frameFeatures = (mags, ss, isStart) => {
     let flux = 0, lowFlux = 0, wsum = 0, msum = 0, lowE = 0, hiE = 0, totE = 0;
     let logSum = 0, linSum = 0, flatN = 0;
+    let eA = 0, eB = 0, eC = 0, eD = 0, lgB = 0, lnB = 0, nB = 0, lgC = 0, lnC = 0, nC = 0;
     for (let k = 1; k < B.top; k++) {
       const m = mags[k];
       const lg = Math.log1p(1000 * m);
@@ -220,6 +261,10 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
       if (k >= B.sub && k < B.low) lowE += e;
       if (k >= B.mid) hiE += e;
       wsum += k * m; msum += m;
+      if (k >= B.low && k < B.lowMid) eA += e;
+      else if (k >= B.lowMid && k < B.mid) { eB += e; lgB += Math.log(m + 1e-9); lnB += m; nB++; }
+      else if (k >= B.mid && k < B.hiMid) { eC += e; lgC += Math.log(m + 1e-9); lnC += m; nC++; }
+      else if (k >= B.hiMid) eD += e;
       if (k >= B.lowMid && k < B.hiMid) { logSum += Math.log(m + 1e-9); linSum += m; flatN++; }
     }
     F.rms[n] = Math.sqrt(ss / WIN);
@@ -229,6 +274,10 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
     F.flat[n] = flatN && linSum > 1e-9 ? Math.exp(logSum / flatN) / (linSum / flatN) : 0;
     F.hiRatio[n] = totE > 1e-12 ? hiE / totE : 0;
     F.lowRatio[n] = totE > 1e-12 ? lowE / totE : 0;
+    const tz = totE > 1e-12 ? 1 / totE : 0;
+    F.rA[n] = eA * tz; F.rB[n] = eB * tz; F.rC[n] = eC * tz; F.rD[n] = eD * tz;
+    F.flatB[n] = nB && lnB > 1e-9 ? Math.exp(lgB / nB) / (lnB / nB) : 0;
+    F.flatC[n] = nC && lnC > 1e-9 ? Math.exp(lgC / nC) / (lnC / nC) : 0;
     n++;
   };
 
@@ -262,21 +311,22 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
       if (hasB) frameFeatures(magB, ssB, P.start[j + 1] === 1);
       j += hasB ? 2 : 1;
     }
-    // Budget check after first chunk: project total; fall back to sampled 30 s
-    if (!checked && mode === 'full') {
+    // Budget check after the first chunks: project the ANALYSIS time; fall back to sampled only if it would blow budgetMs.
+    // beta5: budget is analysis-only (decode is not ours to shorten) and much longer (phones should do the full song).
+    if (!checked && mode === 'full' && n >= CHUNK_FRAMES * 2) {
       checked = true;
       const spent = nowMs() - loopStart;
       const projected = (spent / Math.max(1, n)) * (P.len - n);
-      const elapsedSoFar = nowMs() - t0;
-      if (elapsedSoFar + projected * 1.2 + 120 > budgetMs && totalFrames > sliceFrames * 6 * 1.5) {
-        mode = 'sampled30';
+      scanProjectedMs = Math.round(spent + projected);
+      if (spent + projected * 1.15 > budgetMs && totalFrames > sliceFrames * SAMPLED_SLICES * 1.5) {
+        mode = 'sampled';
         plan = sampledPlan();
         P = flat(plan);
         n = 0; j = 0; prevLog.fill(0);
       }
     }
     onProgress(0.05 + 0.88 * (j / Math.max(1, P.len)));
-    await yieldTick();
+    if (!opts.noYield) await yieldTick();
   }
 
   const fps = sr / HOP;
@@ -284,6 +334,11 @@ export async function analyzePCM(channels, sampleRate, opts = {}) {
   scan.elapsedMs = Math.round(nowMs() - t0);
   scan.analyzedSeconds = +(n / fps).toFixed(1);
   scan.decodeMs = opts.decodeMs != null ? Math.round(opts.decodeMs) : null;
+  scan.analysisMs = Math.round(nowMs() - loopStart);
+  scan.projectedFullMs = scanProjectedMs;
+  scan.budgetMs = budgetMs;
+  scan.sampleRate = sr;
+  scan.specGainDb = Math.round(20 * Math.log10(specGain) * 10) / 10;
   onProgress(1);
   return scan;
 }
@@ -320,8 +375,9 @@ function summarize(F, n, fps, ctx) {
   const energyLow = percentile(energyPool, 0.15);
   // mood3: relative-loudness percentiles over audible 1s RMS loudness (dB-mapped).
   // Not flux-blended: live sectionLoudness can only see RMS, and must share this scale.
-  const secLoud = Float32Array.from(secDb, (d) => clamp01((d + 30) / 22));
-  const loudPool = Array.from(secLoud).filter((_, i) => secDb[i] > -38);
+  const secLoud = Float32Array.from(secDb, (d) => clamp01((d + 70) / 70)); // = songLoudness
+  const secTop = percentile(secDb, 0.95);
+  const loudPool = Array.from(secLoud).filter((_, i) => secDb[i] > secTop - 40); // audible relative to the song's own top (gain-invariant)
   const pPool = loudPool.length ? loudPool : Array.from(secLoud);
   let energyP10 = percentile(pPool, 0.10);
   let energyP50 = percentile(pPool, 0.50);
@@ -331,7 +387,7 @@ function summarize(F, n, fps, ctx) {
     energyP10 = clamp01(mid - LOUDNESS_MIN_SPAN / 2);
     energyP90 = clamp01(mid + LOUDNESS_MIN_SPAN / 2);
   }
-  const dynamics = clamp01((percentile(secDb, 0.95) - percentile(Array.from(secDb).filter((d) => d > -38), 0.15)) / 12); // 0 = flat/compressed, 1 = wide
+  const dynamics = clamp01((secTop - percentile(Array.from(secDb).filter((d) => d > secTop - 30), 0.15)) / 12); // 0 = flat/compressed, 1 = wide (beta5: relative gate)
 
   // Weighted (loud-frame) averages of timbre
   const gate = percentile(rms, 0.3);
@@ -398,6 +454,43 @@ function summarize(F, n, fps, ctx) {
   }
   const onsetRate = peaks / Math.max(1, n / fps);
 
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  // beta4: loud-frame band descriptors + WINDOWED heaviness (a song is heavy if its loud passages are, not only its average)
+  const ext = (() => {
+    const sel = []; for (let i = 0; i < n; i++) if (rms[i] >= gate) sel.push(i);
+    const pick = (a) => Float32Array.from(sel, (i) => a[i]);
+    const pc = (a, p) => percentile(a, p);
+    const hi = pick(F.hiRatio), lo = pick(F.lowRatio), fB = pick(F.flatB), fC = pick(F.flatC);
+    // kick density: low-band flux peaks per second (relative to local mean: gain-invariant)
+    const lf = sl(F.lowFlux); let kp = 0;
+    { const W = Math.round(fps * 0.4); let fm = 0; for (let i = 0; i < n; i++) fm += lf[i]; fm /= Math.max(1, n);
+      for (let i = 1; i < n - 1; i++) { if (lf[i] <= lf[i - 1] || lf[i] < lf[i + 1]) continue; let a = 0, c = 0; for (let q = Math.max(0, i - W); q < Math.min(n, i + W); q++) { a += lf[q]; c++; } if (lf[i] > 1.5 * a / c && lf[i] > fm * 0.8) kp++; } }
+    // 4 s windows -> per-window heaviness (same axes as the song-level score, on that window's own frames)
+    const WS = Math.max(8, Math.round(fps * 4)); const wr = [], wh = [], wd = []; let dbgW = null;
+    for (let a = 0; a + WS <= n; a += WS) {
+      let fl = 0, ce = 0, hh = 0, rm = 0, fbw = 0;
+      for (let i = a; i < a + WS; i++) { fl += F.flat[i]; ce += F.centroid[i]; hh += F.hiRatio[i]; rm += rms[i]; fbw += F.flatB[i]; }
+      fl /= WS; ce /= WS; hh /= WS; rm /= WS; fbw /= WS;
+      wr.push(rm);
+      // beta5 window DISTORTION (gain-invariant shape only): broadband flatness + low-mid (400-2k) flatness
+      // (guitar wall / fuzz fills the gaps between harmonics) + brightness + hi-band share, on this window's own frames.
+      wd.push(clamp01((fl - 0.5) / 0.2) * 0.35 + clamp01((fbw - 0.45) / 0.2) * 0.35 + clamp01((ce - 1300) / 1200) * 0.15 + clamp01((hh - 0.03) / 0.1) * 0.15);
+      if (opts.debugWindows) { let fb = 0, lw = 0; for (let i = a; i < a + WS; i++) { fb += F.flatB[i]; lw += F.lowRatio[i]; } (dbgW || (dbgW = [])).push([r3(fl), r3(fb / WS), Math.round(ce), r3(hh), r3(20 * Math.log10(rm + 1e-6)), r3(lw / WS)]); }
+      wh.push(clamp01((fl - 0.5) / 0.2) * 0.5 + clamp01((ce - 1000) / 1400) * 0.3 + clamp01((hh - 0.03) / 0.1) * 0.2);
+    }
+    const cutW = wr.length ? percentile(Float32Array.from(wr), 0.3) : 0;
+    const hs = wh.filter((_, i) => wr[i] >= cutW);
+    const hw70 = hs.length ? percentile(Float32Array.from(hs), 0.7) : 0;
+    const hwFrac = hs.length ? hs.filter((x) => x >= 0.55).length / hs.length : 0;
+    // beta5: distortion over the song's LOUD windows (top 70% by RMS): median + share of clearly distorted windows.
+    const ds = Float32Array.from(wd.filter((_, i) => wr[i] >= cutW));
+    const wd50 = ds.length ? percentile(ds, 0.5) : 0, wd75 = ds.length ? percentile(ds, 0.75) : 0;
+    const wdFrac = ds.length ? Array.from(ds).filter((x) => x >= 0.5).length / ds.length : 0;
+    // inter-quartile mean: a median jumps across the gap when loud windows are bimodal (Hitman 0.40 <-> 0.48 between levels)
+    let wdIq = 0;
+    if (ds.length) { const so = Array.from(ds).sort((x, y) => x - y); const a0 = Math.floor(0.25 * (so.length - 1)), b0 = Math.floor(0.75 * (so.length - 1)); wdIq = mean(so, a0, b0 + 1); }
+    return { flatBp10: r3(pc(fB, 0.1)), flatCp10: r3(pc(fC, 0.1)), hiP50: r3(pc(hi, 0.5)), loP50: r3(pc(lo, 0.5)), kick: r3(kp / Math.max(1, n / fps)), hw70: r3(hw70), hwFrac: r3(hwFrac), wd50: r3(wd50), wdIq: r3(wdIq), wd75: r3(wd75), wdFrac: r3(wdFrac), nWin: hs.length, win: dbgW || undefined };
+  })();
   // ---- Derived axes (calibrated on light-show-qa/internet set; see ROLES.md) ----
   const loudN = clamp01((dbMean + 16) / 6);          // −16 dBFS → 0, −10 → 1
   const fluxN = clamp01((fluxM - 0.15) / 0.13);
@@ -412,24 +505,31 @@ function summarize(F, n, fps, ctx) {
   const danceability = clamp01(
     pulseLow * 0.4 + pulse * 0.25 + clamp01((onsetRate - 2) / 3) * 0.2 + tempoFit * 0.15
   );
+  // beta5: no absolute-loudness term (a quiet master is not calmer music); timbre + activity + crest only
   const calm = clamp01(
-    (1 - brightness) * 0.3 + (1 - fluxN) * 0.25 + clamp01((crestDb - 6) / 3) * 0.25 + (1 - loudN) * 0.2
+    (1 - brightness) * 0.35 + (1 - fluxN) * 0.35 + clamp01((crestDb - 6) / 3) * 0.3
   );
   // Orchestral-martial bed (Clash Defiant class): heavy low end, dense mids, no regular kick grid
-  const martialScore = clamp01((lowM - 0.5) / 0.25) * clamp01((flatM - 0.45) / 0.15) * clamp01((dbMean + 17) / 4);
-  const orchestralMartial = martialScore > 0.35 && tLow.contrast < 0.2;
-  if (orchestralMartial) aggression = Math.max(aggression, clamp01(0.58 + martialScore * 0.25));
+  // beta4: loudness term is crest-based (gain-invariant) instead of absolute dBFS: Clash must stay Heavy when the file is turned down.
+  const martialScore = clamp01((lowM - 0.5) / 0.25) * clamp01((flatM - 0.45) / 0.15) * clamp01((9 - crestDb) / 3);
+  // beta4 hardAction: dark percussive action score (Clash class, Volatile Reaction): compressed, kick-dense, low-centred, low-end heavy
+  const hardAction = crestDb <= 6.9 && ext.kick >= 8 && cenM <= 1400 && lowM >= 0.55;
+  const orchestralMartial = (martialScore > 0.35 && tLow.contrast < 0.2) || hardAction;
+  if (orchestralMartial) aggression = Math.max(aggression, clamp01(0.58 + Math.max(martialScore, 0.3) * 0.25));
 
   // Sections: full mode → analyzed 1 s energy; sampled mode → coarse RMS pass over the whole song
   let sections;
-  let ce, audible;
+  let ce, audible, ceL;
   if (mode === 'full') {
     sections = buildSections(secE, energyMean, energyPeak, mode);
   } else {
     // Coarse whole-song 1s RMS — already on the perceivedLoudness scale; also becomes energyP*.
     ce = Float32Array.from(blockRms, (r) => perceivedLoudness(r));
     audible = Array.from(ce).filter((e) => e > 0.05);
-    const cPool = audible.length ? audible : Array.from(ce);
+    ceL = Float32Array.from(blockRms, (r) => songLoudness(r));
+    const cTop = percentile(ceL, 0.95);
+    const cAud = Array.from(ceL).filter((e) => e > cTop - 40 / 70);
+    const cPool = cAud.length ? cAud : Array.from(ceL);
     energyP10 = percentile(cPool, 0.10);
     energyP50 = percentile(cPool, 0.50);
     energyP90 = percentile(cPool, 0.90);
@@ -445,10 +545,72 @@ function summarize(F, n, fps, ctx) {
     const hi = Math.max(lo + 1, Math.round(sec.end));
     const e = (mode === 'full')
       ? mean(secLoud, Math.min(lo, secLoud.length - 1), Math.min(hi, secLoud.length))
-      : sec.energy;
+      : mean(ceL, Math.min(lo, ceL.length - 1), Math.min(hi, ceL.length));
     sec.loudness = Math.round(relativeLoudness(e, energyP10, energyP90) * 1000) / 1000;
   }
   const firstStrong = sections.find((s) => s.strong);
+
+  // beta3 (Darrell 3:20 PM Dec 2: "metal song ... showed cozy"): GAIN-INVARIANT heavy/soft evidence.
+  // calm/aggression above lean on absolute dBFS, so a quieter-mastered or dynamic metal file read as
+  // calm/warm and fell through to Cozy. These axes use only timbre/shape (flatness, centroid, hi-band
+  // share, crest, onset rate) so turning a file down never changes them. Loudness may BLOCK cozy, never force it.
+  const gateHi = percentile(rms, 0.75);
+  let pN = 0, flatP = 0, cenP = 0;
+  for (let i = 0; i < n; i++) { if (rms[i] < gateHi) continue; pN++; flatP += F.flat[i]; cenP += F.centroid[i]; }
+  pN = Math.max(1, pN); flatP /= pN; cenP /= pN;
+  const evDist = clamp01((Math.max(flatM, flatP * 0.97) - 0.5) / 0.2);     // distortion / dense high-mids
+  const evBright = clamp01((Math.max(cenM, cenP * 0.95) - 1000) / 1400);   // bright, saturated top end
+  const evComp = clamp01((8 - crestDb) / 3.5);                            // wall-of-sound (low crest)
+  const evHi = clamp01((hiM - 0.03) / 0.1);                               // hi-band density (cymbals, fuzz)
+  const evOnset = clamp01((onsetRate - 2.5) / 3);                         // busy attacks
+  const heavyAvg = clamp01(evDist * 0.4 + evBright * 0.2 + evComp * 0.15 + evHi * 0.15 + evOnset * 0.1);
+  // ---- beta5 SOUND-ONLY world evidence (Darrell Dec 2: "the app needs to scan the audio itself") ----
+  // Every input is a ratio/shape of the song's own signal (flatness, band shares, centroid, crest, dB spans
+  // relative to the song's own p95), so turning a file down never changes it. See ROLES.md § beta5 routing.
+  // (a) DISTORTION: inter-quartile mean distortion of the loud windows + low-mid distortion floor + broadband flatness + hi-band share.
+  const dWin = clamp01((ext.wdIq - 0.3) / 0.5);
+  const dFloor = clamp01((ext.flatBp10 - 0.38) / 0.25);
+  const dFlat = clamp01((Math.max(flatM, flatP * 0.97) - 0.48) / 0.22);
+  const heavyRaw = dWin * 0.4 + dFloor * 0.4 + dFlat * 0.1 + evHi * 0.1;
+  // (b) POWER: orchestral-martial / dark action (Clash Defiant, Volatile Reaction): heavy low end, dense low-band hits,
+  // SUSTAINED loudness over the WHOLE song (coarse 1 s pass, both modes), compressed, no pop kick grid, dark.
+  const bDb = Array.from(blockRms, (r) => 20 * Math.log10(r + 1e-6));
+  const bTop = percentile(bDb, 0.95);
+  const bAud = bDb.filter((d) => d > bTop - 30);
+  const spanDb = bTop - percentile(bAud.length ? bAud : bDb, 0.15);
+  const pLowW = clamp01((lowM - 0.45) / 0.25);
+  const pKick = clamp01((ext.kick - 6.5) / 2);
+  const pSus = clamp01((9 - spanDb) / 5);
+  const pCrest = clamp01((8.2 - crestDb) / 2.5);
+  const pDark = clamp01((1700 - cenM) / 500);
+  const pGrid = clamp01((0.5 - clamp01(tLow.contrast / 0.35)) / 0.25);
+  const powerGm = Math.pow(pLowW * pSus * pCrest * pGrid, 0.25) * (0.6 + 0.4 * pKick) * (0.6 + 0.4 * pDark);
+  // beta4: whole-song averages dilute songs whose guitars come in sections (JT Bruce prog metal: quiet intro + heavy body).
+  // If most loud windows are guitar-wall heavy (and the master is not a very dynamic acoustic/jazz one), take the window read.
+  // (beta4 note) sampled mode sees 5 s slices and reads sectional metal lower (JT Bruce hw70 .55-.64); every control
+  // stays <= .29 there, so the sampled threshold is lower. Full mode keeps .62 (Cullah/Morning Blue reach .50).
+  // beta4 window rule kept only as a diagnostic (its hwFrac >= 0.5 gate was a cliff: JT Bruce sampled flipped 0.61 <-> 0.32).
+  const hwThr = mode === 'full' ? 0.62 : 0.5; // diagnostic only
+  const heavyWinOn = ext.nWin >= 4 && ext.hw70 >= hwThr && ext.hwFrac >= 0.5 && crestDb <= 9.5;
+  const heavyWin = heavyWinOn ? clamp01(0.58 + (ext.hw70 - hwThr) * 0.6) : 0;
+  const heavyLegacy = Math.max(heavyAvg, heavyWin);
+  // beta5 calibrated scores: 0.5 = the decision line, continuous (no gates), same scale in full + sampled mode.
+  // Calibration (light-show-qa/beta5, 117 files x full/sampled): distorted metal raw >= 0.46, pop/funk/cozy controls <= 0.28.
+  const heavy = clamp01(0.5 + (heavyRaw - HEAVY_RAW_LINE) * 2.5);
+  const power = clamp01(0.5 + (powerGm - POWER_GM_LINE) * 1.0);
+  const ember = Math.max(heavy, power);
+  const soft = clamp01((1 - clamp01((flatM - 0.38) / 0.2)) * 0.3 + (1 - brightness) * 0.25 + clamp01((crestDb - 6.5) / 3) * 0.25 + (1 - evHi) * 0.2); // beta5: 12 slices keep crest honest (Carefree 10.62 full / 10.48 sampled), so the real crest is used in both modes
+  // beta5 must-fix #5 / beta5b: clearly soft, non-heavy songs get a ceiling so peaks stay under Scene's
+  // loud line (0.75) — Gymnopedie never goes loud, chaos stays on the quiet formula (<= ~0.09).
+  // beta5 multiplied the WHOLE curve by the ceiling (~0.62), which flattened quiet/mid values ~38% and
+  // made cozy builds / warm-brighten unreachable (intensity uses rel/0.66). beta5b uses a soft knee:
+  // L <= 0.5 is unchanged; above 0.5 is compressed so L=1 lands at the ceiling. Heavy/close songs keep 1.
+  const loudnessCeiling = ember < EMBER_CLOSE ? +(1 - 0.38 * clamp01((soft - 0.6) / 0.3)).toFixed(3) : 1;
+  if (loudnessCeiling < 1) for (const sec of sections) sec.loudness = Math.round(applyLoudnessCeiling(sec.loudness, loudnessCeiling) * 1000) / 1000;
+  const loudDense = dbMean > -12.5 && crestDb < 6.5;                      // brickwalled + loud: never Cozy
+  const genreText = [opts.genre, opts.fantasy, ...(opts.styles || [])].filter(Boolean).join(' ');
+  const metalTag = /metal|thrash|grind|djent|screamo|sludge|deathcore|hardcore|black.?metal|doom|hard.?rock|industrial/i.test(genreText);
+  const emberBand = ember >= EMBER_ON ? 'heavy' : ember >= EMBER_CLOSE ? 'close' : 'clear';
 
   // Vibe (scan-level). Ladder mirrors live vibe.ladder names.
   const scores = {
@@ -458,8 +620,9 @@ function summarize(F, n, fps, ctx) {
     tense: clamp01(dynamics * 0.6 + (1 - pulse) * 0.4) * clamp01(1 - calm * 0.5)
   };
   let vibe = 'warm';
-  if (aggression >= 0.6 || orchestralMartial) vibe = 'aggressive';
-  else if (calm >= 0.75) vibe = 'peaceful';
+  // beta5: 'aggressive' only from the gain-invariant sound evidence (aggression above also reads absolute dBFS).
+  if (emberBand === 'heavy' || (emberBand === 'close' && (aggression >= 0.6 || orchestralMartial))) vibe = 'aggressive';
+  else if (calm >= 0.75 && soft >= 0.6) vibe = 'peaceful'; // beta3: 'calm' from a quiet master is not peaceful unless the timbre is soft too
   else if (danceability >= 0.6) vibe = 'upbeat';
   else if (scores.tense > 0.55) vibe = 'tense';
   const ladder = { aggressive: 'aggressive', upbeat: 'warm', warm: 'warm', peaceful: 'peaceful', tense: 'tense' }[vibe];
@@ -480,8 +643,8 @@ function summarize(F, n, fps, ctx) {
   const genreSource = explicit.family ? explicit.source : 'scan';
   const genreConf = explicit.family ? (explicit.source === 'id3' ? 0.9 : 0.75) : gaConf;
 
-  const r3 = (v) => Math.round(v * 1000) / 1000;
   return {
+    ext,
     version: SONGSCAN_VERSION,
     ok: true,
     mode,
@@ -503,6 +666,17 @@ function summarize(F, n, fps, ctx) {
     brightness: r3(brightness),
     noisiness: r3(noisiness),
     onsetRate: r3(onsetRate),
+    heavy: r3(heavy),
+    power: r3(power),
+    ember: r3(ember),
+    emberBand,
+    soft: r3(soft),
+    loudnessCeiling,
+    heavyLegacy: r3(heavyLegacy),
+    loudDense,
+    metalTag,
+    world: { heavyRaw: r3(heavyRaw), dWin: r3(dWin), dFloor: r3(dFloor), dFlat: r3(dFlat), dHi: r3(evHi), powerGm: r3(powerGm), spanDb: r3(spanDb), pLow: r3(pLowW), pKick: r3(pKick), pSus: r3(pSus), pCrest: r3(pCrest), pDark: r3(pDark), pGrid: r3(pGrid) },
+    heavyWhy: { avg: r3(heavyAvg), win: r3(heavyWin), hw70: ext.hw70, hwFrac: ext.hwFrac, hardAction, dist: r3(evDist), bright: r3(evBright), comp: r3(evComp), hi: r3(evHi), onset: r3(evOnset), flatP: r3(flatP), cenP: Math.round(cenP) },
     genre,
     genreConf: r3(genreConf),
     genreSource,
@@ -560,23 +734,92 @@ function buildSections(secE, eMean, ePeak, mode) {
 }
 
 /**
- * Browser entry: decode a Blob/ArrayBuffer with the app AudioContext and scan it.
+ * beta5 phone path. Decode at 22.05 kHz through an OfflineAudioContext (the browser resamples while decoding, so a
+ * 5-min stereo file is ~53 MB of float instead of ~115 MB at 48 kHz, and every device analyses the same rate),
+ * fall back to the app AudioContext if that throws. Downmix to mono on the main thread (chunked), then analyse the
+ * WHOLE song in a module Web Worker (UI thread stays free; progress is reported). If Workers are unavailable or the
+ * worker fails, analyse on the main thread (chunked, yields). Sampled fallback only when the projected analysis
+ * exceeds the budget (worker 24 s, main 9 s).
  * @param {Blob|ArrayBuffer} src
  * @param {BaseAudioContext} ctx
+ * @param {{ onProgress?: Function, worker?: boolean, budgetMs?: number, forceWindow?: boolean }} [opts]
  */
 export async function scanSong(src, ctx, opts = {}) {
   const t0 = nowMs();
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
   onProgress(0);
-  const ab = src instanceof ArrayBuffer ? src.slice(0) : await src.arrayBuffer();
-  const buf = await new Promise((resolve, reject) => {
+  // QA switches (URL): ?scanmode=sampled forces the sampled fallback, ?scanworker=0 forces the main-thread path
+  try {
+    const qp = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+    if (qp && qp.get('scanmode') === 'sampled') opts = { ...opts, forceWindow: true };
+    if (qp && qp.get('scanworker') === '0') opts = { ...opts, worker: false };
+  } catch (_) { /* soft */ }
+  const getAb = async () => (src instanceof ArrayBuffer ? src.slice(0) : await src.arrayBuffer());
+  const decodeWith = (c, ab) => new Promise((resolve, reject) => {
     // callback form for older Safari/Samsung; promise form elsewhere
-    const p = ctx.decodeAudioData(ab, resolve, reject);
+    const p = c.decodeAudioData(ab, resolve, reject);
     if (p && typeof p.then === 'function') p.then(resolve, reject);
   });
+  let buf = null, decodePath = null, decodeErr = null;
+  const OAC = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext
+    : (typeof webkitOfflineAudioContext !== 'undefined' ? webkitOfflineAudioContext : null); // eslint-disable-line no-undef
+  if (OAC && opts.offlineDecode !== false) {
+    try { buf = await decodeWith(new OAC(1, 1, TARGET_SR), await getAb()); decodePath = 'offline22k'; }
+    catch (e) { decodeErr = String(e && e.message || e); buf = null; }
+  }
+  if (!buf) { buf = await decodeWith(ctx, await getAb()); decodePath = 'appctx'; }
   const decodeMs = nowMs() - t0;
+  onProgress(0.04);
   const channels = [];
   for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c));
-  const scan = await analyzePCM(channels, buf.sampleRate, { ...opts, startedAt: t0, decodeMs });
+  const srcRate = buf.sampleRate;
+  // mono + decimate now, on the main thread (chunked), so only one small buffer crosses to the worker
+  const { pcm, sr } = await downmix(channels, srcRate);
+  channels.length = 0; buf = null; // let the decoded AudioBuffer go
+  const meta = { decodeMs: Math.round(decodeMs), decodePath, decodeErr, decodedRate: srcRate };
+  const plain = { genre: opts.genre || '', fantasy: opts.fantasy || '', styles: opts.styles || [], forceWindow: !!opts.forceWindow };
+  let scan = null, workerErr = null;
+  const useWorker = opts.worker !== false && typeof Worker !== 'undefined';
+  if (useWorker) {
+    try {
+      scan = await runInWorker(pcm, sr, { ...plain, budgetMs: opts.budgetMs ?? WORKER_BUDGET_MS }, onProgress);
+      scan.thread = 'worker';
+    } catch (e) { workerErr = String(e && e.message || e); scan = null; }
+  }
+  if (!scan) {
+    // worker could not run: pcm may have been transferred (detached) — re-copy is impossible, so re-decode only then
+    let mono = pcm;
+    if (!mono.length) { const b2 = await decodeWith(ctx, await getAb()); const ch = []; for (let c = 0; c < Math.min(2, b2.numberOfChannels); c++) ch.push(b2.getChannelData(c)); mono = (await downmix(ch, b2.sampleRate)).pcm; }
+    scan = await analyzePCM([mono], sr, { ...plain, onProgress, budgetMs: opts.budgetMs ?? MAIN_BUDGET_MS });
+    scan.thread = 'main';
+  }
+  Object.assign(scan, meta, { workerErr, totalMs: Math.round(nowMs() - t0) });
+  onProgress(1);
   return scan;
+}
+
+function runInWorker(pcm, sr, opts, onProgress) {
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = new Worker(new URL('./songScanWorker.js?v=beta5b', import.meta.url), { type: 'module' }); }
+    catch (e) { reject(e); return; }
+    let done = false;
+    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(tm); try { w.terminate(); } catch (_) { /* */ } fn(v); };
+    const tm = setTimeout(() => finish(reject, new Error('worker timeout')), 120000);
+    w.onmessage = (e) => {
+      const d = e.data || {};
+      if (d.type === 'progress') onProgress(0.04 + 0.95 * d.p);
+      else if (d.type === 'done') finish(resolve, d.scan);
+      else if (d.type === 'error') finish(reject, new Error(d.message));
+    };
+    w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); finish(reject, new Error('worker error: ' + (e && e.message))); };
+    // module workers that fail to load fire onerror before any message; pcm is only transferred after 'ready'
+    w.onmessageerror = () => finish(reject, new Error('worker messageerror'));
+    const ready = (e) => {
+      if (!e.data || e.data.type !== 'ready') return;
+      w.removeEventListener('message', ready);
+      w.postMessage({ pcm, sr, opts }, [pcm.buffer]);
+    };
+    w.addEventListener('message', ready);
+  });
 }

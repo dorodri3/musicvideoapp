@@ -2,8 +2,8 @@ import {
   resolveExplicitGenre,
   leanGenreFromAudio,
   HARSH_PROTECTED
-} from './genreFamily.js?v=beta2';
-import { perceivedLoudness, relativeLoudness } from './songScan.js?v=beta2';
+} from './genreFamily.js?v=beta5b';
+import { songLoudness, relativeLoudness, applyLoudnessCeiling, EMBER_CLOSE } from './songScan.js?v=beta5b';
 
 /**
  * Audio analyzer: RMS, peak, centroid, flux, bass/mid/treble,
@@ -164,7 +164,7 @@ export class AudioAnalyzer {
   /** mood3: per-track relative-loudness smoothers + live percentile fallback. */
   _resetLoudness() {
     this._loudMs = 0;        // mean-square RMS, tau ≈ 1.5 s
-    this._loudSmooth = 0;    // perceivedLoudness of _loudMs
+    this._loudSmooth = 0;    // songLoudness of _loudMs (beta5: −70..0 dBFS scale, same as scan.energyP*)
     this._loudInited = false;
     this._loudLastT = null;
     this._liveLoudSecs = [];
@@ -181,7 +181,7 @@ export class AudioAnalyzer {
    */
   _updateSectionLoudness(now, { rms, flux, silence }) {
     // Smooth mean-square RMS over ~1.5 s (steady, not flickery), then dB-map.
-    // Same perceivedLoudness scale as scan.energyP10..P90 (no flux blend).
+    // Same songLoudness scale as scan.energyP10..P90 (no flux blend, no −30 dB floor).
     const ms = (rms || 0) * (rms || 0);
     const dt = this._loudLastT == null ? 0.016 : Math.max(0.001, Math.min(0.1, (now - this._loudLastT) / 1000));
     this._loudLastT = now;
@@ -193,7 +193,7 @@ export class AudioAnalyzer {
     } else {
       this._loudMs += (ms - this._loudMs) * a;
     }
-    this._loudSmooth = perceivedLoudness(Math.sqrt(Math.max(0, this._loudMs)));
+    this._loudSmooth = songLoudness(Math.sqrt(Math.max(0, this._loudMs)));
 
     const scan = this._songScan;
     let p10, p90, source;
@@ -222,7 +222,8 @@ export class AudioAnalyzer {
       p90 = this._liveP90;
       source = 'live';
     }
-    const sectionLoudness = relativeLoudness(this._loudSmooth, p10, p90);
+    const ceil = source === 'scan' && Number.isFinite(+scan.loudnessCeiling) ? Math.max(0, Math.min(1, +scan.loudnessCeiling)) : 1; // beta5b soft knee
+    const sectionLoudness = applyLoudnessCeiling(relativeLoudness(this._loudSmooth, p10, p90), ceil);
     const r3 = (v) => Math.round(v * 1000) / 1000;
     return {
       sectionLoudness: r3(sectionLoudness),
@@ -1058,6 +1059,13 @@ export class AudioAnalyzer {
     const dropN = ctx.drop || 0;
     const buildN = ctx.build || 0;
     const silence = !!ctx.silence;
+    // beta5 (Works Tester beta4 #5: Gymnopedie armed the pin -> chaos 0.63 via ID3 'Classical' + un-normalised energy):
+    // with a whole-song scan, the gain-invariant scan decides whether this song CAN be hard. A song whose sound reads
+    // clearly not heavy (scan.ember < EMBER_CLOSE) never arms the live martial/storm pin; if it is also soft it soft-clears.
+    // Heavy or close songs (Clash, NIN, metal) keep the live pin exactly as before. No scan (mic): unchanged.
+    const scanG = this._songScan && Number.isFinite(+this._songScan.ember) ? this._songScan : null;
+    const scanNotHeavy = !!scanG && +scanG.ember < EMBER_CLOSE;
+    const scanSoft = scanNotHeavy && (+scanG.soft || 0) >= 0.6;
     const fam = ctx.genreFamily || 'unknown';
     const tex = ctx.texture || {};
     const spoken = (vibe.spoken || vibe.speechLike || 0) > 0.5 || fam === 'spoken';
@@ -1079,13 +1087,13 @@ export class AudioAnalyzer {
     const cinematicBed = orchestralFam
       || (swellN > 0.32 && energy > 0.4)
       || ((tex.ambient || 0) > 0.38 && energy > 0.42 && harsh < 0.28);
-    const orchestralMartial = !silence && cinematicBed && energy > 0.36 && (
+    const orchestralMartial = !silence && !scanNotHeavy && cinematicBed && energy > 0.36 && (
       kick > 0.2 || densFast > 0.22 || dens > 0.25 || fluxN > 0.22 || bassN > 0.28
       || dropN > 0.35 || buildN > 0.55
     );
 
     // Martial heat — harsh path OR orchestral-martial (Clash stays armed)
-    const martial = !silence && (
+    const martial = !silence && !scanNotHeavy && (
       orchestralMartial
       || (harsh > 0.18 && densFast > 0.28 && energy > 0.25)
       || (harsh > 0.2 && dens > 0.28 && energy > 0.28)
@@ -1098,7 +1106,7 @@ export class AudioAnalyzer {
 
     // softClear: !martial && !orchMart && soft energy/harsh + calmGenre
     // IGNORE sticky vibe.aggression, densFast, kick (QA-0346)
-    const softClear = !silence
+    const softClear = scanSoft ? !silence : !silence
       && !martial
       && !orchestralMartial
       && softEnergy
@@ -1111,7 +1119,7 @@ export class AudioAnalyzer {
     const nightOwlSoft = softClear; // alias for storm gate / proof continuity
 
     // Storm: never re-arm from sticky aggression under softClear conditions
-    const storm = !softClear && !silence && (
+    const storm = !softClear && !silence && !scanNotHeavy && (
       martial
       || orchestralMartial
       || (harsh > 0.2 && energy > 0.3)

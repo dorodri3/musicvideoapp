@@ -2,9 +2,16 @@
  * CEO Nov24 / bot 1 decision: ONE Auto picker — Worlds' pickStyleFamily decides.
  * This module only COLLECTS the inputs (lyricMood, genre, energy, aggression, vibe, hardOnly)
  * and returns whatever pickStyleFamily returns. No scoring here, so the two can't disagree.
+ * beta5 (Audio Pulse): the inputs are GATED by the whole-song sound scan first (scan.ember / soft):
+ * heavy sound -> Heavy always; close -> identity tiebreak or neutral; clear -> identity can't force Heavy.
+ * Contract: js/audio/ROLES.md § "Sound-first world routing + phone full scan (beta5)".
  */
-import { pickStyle } from '../scene/styleFamilies.js?v=beta2';
+import { pickStyle } from '../scene/styleFamilies.js?v=beta5b';
 
+/** beta5: sound-only lines on scan.ember (mirrors songScan EMBER_ON / EMBER_CLOSE). HEAVY_FORCE kept as an alias. */
+export const EMBER_ON = 0.5;
+export const EMBER_CLOSE = 0.4;
+export const HEAVY_FORCE = EMBER_ON;
 export const AUTO_LOOKS = ['candy_pop', 'ember_wasteland', 'sad', 'horror', 'cinematic', 'cozy'];
 
 // The intro-time genre/vibe analyzer calls most quiet intros spoken/ambient/peaceful: never a real genre.
@@ -46,29 +53,66 @@ export function collectAutoInputs(s = {}) {
   let hardOnly = !!s.hardOnly && !s.softClear;
   // Audio Pulse whole-song scan (0s): song character beats the live ladder (which over-arms on groove songs).
   const sc = s.songScan && s.songScan.ok !== false ? s.songScan : null;
+  // beta5: a file whose scan FAILED (decode error etc.) is not a mic: never quietly default to Cozy/pop — neutral look.
+  const scanG = typeof globalThis !== 'undefined' ? globalThis.__LS_SONGSCAN__ : null;
+  const scanFailed = !sc && (!!s.scanFailed || !!(scanG && scanG.ok === false && scanG.failed));
+  // ---- beta5 SOUND-FIRST routing (Darrell Dec 2 "the app needs to scan the audio itself") ----
+  // scan.ember = max(heavy distortion, orchestral-martial power), gain-invariant, 0.5 = decision line.
+  //   ember >= EMBER_ON            -> Heavy (ember_wasteland). ALWAYS: no lyric, tag or title can move it.
+  //   EMBER_CLOSE <= ember < ON    -> too close on sound: an explicit metal/hard tag or a violent lyric breaks the tie
+  //                                   to Heavy; otherwise the neutral look (never cozy, never pop).
+  //   ember < EMBER_CLOSE          -> not Heavy; identity can NOT force Heavy. Cozy still needs soft audio, pop needs pop audio.
+  // Identity (ID3 genre / title / lyrics) only picks among the looks the sound allows.
+  let heavyForce = false, heavyWhy = null, emberBand = null, neutral = false, ember = null;
   if (sc) {
     energy = +sc.energyMean || 0;
     aggression = +sc.aggression || 0;
-    const sg = String(sc.genre || '').toLowerCase();
-    genre = (+sc.genreConf || 0) >= 0.6 && !NOT_A_GENRE.test(sg) ? sg : (AMBIG_GENRE.test(genre) || !genre ? '' : genre);
+    ember = Number.isFinite(+sc.ember) ? +sc.ember : Math.max(+sc.heavy || 0, 0);
+    emberBand = ember >= EMBER_ON ? 'heavy' : ember >= EMBER_CLOSE ? 'close' : 'clear';
+    // genre for routing = what the scan HEARD (genreAudio); an ID3/identity genre only fills in when the sound is ambiguous
+    const ga = String(sc.genreAudio || '').toLowerCase();
+    const idg = String(sc.genre || '').toLowerCase();
+    genre = ga && !AMBIG_GENRE.test(ga) && !NOT_A_GENRE.test(ga) ? ga
+      : (idg && !NOT_A_GENRE.test(idg) && !/^(rock|metal|noise|industrial|punk|heavy|soundtrack|epic|epic_score)$/.test(idg) ? idg : (AMBIG_GENRE.test(genre) || !genre ? '' : genre));
     vibeFamily = { aggressive: 'aggressive', tense: 'tense', peaceful: 'peaceful', warm: 'warm', upbeat: 'groove' }[sc.vibe] || vibeFamily;
+    // beta4: 'soundtrack' is a catalogue label. A clear upbeat dance read beats it (Hitman).
+    if (sc.vibe === 'upbeat' && genre === 'soundtrack' && ember < EMBER_CLOSE && (+sc.danceability || 0) >= 0.6) genre = '';
     if (sc.vibe === 'upbeat' && AMBIG_GENRE.test(genre)) genre = 'pop';
-    if (sc.vibe === 'aggressive') aggression = Math.max(aggression, 0.6);
-    hardOnly = hardOnly && sc.vibe === 'aggressive';
+    const metalId = !!sc.metalTag || /metal|thrash|grind|djent|hardcore|doom|hard.?rock|industrial|punk/.test(String(s.genre || '').toLowerCase());
+    if (emberBand === 'heavy') { heavyForce = true; heavyWhy = `sound: ember=${ember} (heavy=${sc.heavy} power=${sc.power ?? '-'})`; }
+    else if (emberBand === 'close') {
+      const violent = /violent|rage|anger|war/.test(lyricMood) || /betrayal_anger|war_conflict/.test(String(s.storyRead?.situation?.type || ''));
+      if (metalId || violent) { heavyForce = true; heavyWhy = `tiebreak(${metalId ? 'tag' : 'lyric'}): ember=${ember} close`; }
+      else { neutral = true; heavyWhy = `close ember=${ember}: neutral`; }
+    }
+    // Not Heavy on sound: nothing downstream may route to Heavy (live pin, loud-dBFS aggression, genre tables).
+    if (!heavyForce) { hardOnly = false; aggression = Math.min(aggression, 0.55); if (vibeFamily === 'aggressive') vibeFamily = 'tense'; if (genre && /^(rock|noise|metal|punk|industrial|heavy|epic)$/.test(genre)) genre = ''; }
   }
   const h = storyHints(s.storyRead, { energy, aggression });
   if (h) {
     lyricMood = h.lyricMood ?? lyricMood;
-    if (h.vibe && vibeFamily !== 'scary') vibeFamily = h.vibe;
+    if (h.vibe && vibeFamily !== 'scary' && (heavyForce || !/aggressive|chaotic/.test(h.vibe))) vibeFamily = h.vibe;
     if (h.genre && AMBIG_GENRE.test(genre)) genre = h.genre;
     if (h.pack && !pack) pack = h.pack;
   }
-  // Darrell: loud sad = strained/fractured SAD, not Heavy. A sad lyric outranks the live hard pin.
-  if (/breakup|heartbreak|grief|loss|lonely|longing/.test(lyricMood)) hardOnly = false;
+  const sadLyric = /breakup|heartbreak|grief|loss|lonely|longing/.test(lyricMood);
+  if (sc) {
+    // beta5: heavy SOUND always wins over a sad/longing lyric (it is a tiebreaker, not a veto)
+    if (heavyForce) { hardOnly = true; vibeFamily = 'aggressive'; aggression = Math.max(aggression, 0.6); lyricMood = ''; }
+  } else if (sadLyric) hardOnly = false; // no scan (mic): Darrell's "loud sad = strained SAD" rule stays for the live path
+  if (neutral && !sadLyric && !/dread|haunt|fear|horror/.test(lyricMood)) { vibeFamily = null; genre = ''; pack = null; }
+  // Cozy needs POSITIVE soft evidence: soft timbre, nothing heavy, not brickwalled-loud, low aggression.
+  const cozyOk = !hardOnly && !neutral && !scanFailed && (sc
+    ? ((sc.soft == null ? 0 : +sc.soft) >= 0.75 && ember < 0.3 && !sc.loudDense && aggression < 0.4)
+    : (energy < 0.35 && aggression < 0.3));
+  // Happy pop needs POP evidence: clearly not heavy on sound, not a muddy/dark bed.
+  const candyOk = !neutral && !scanFailed && (!sc || (ember < EMBER_CLOSE && !((+sc.soft) < 0.25)));
   return {
+    candyOk, neutral, scanFailed,
     genreFamily: genre || null, vibeFamily, packFamily: pack, preset: s.preset || null,
     lyricMood: lyricMood || null, energy, aggression,
-    hardOnly, story: h ? h.why : null, scan: sc ? { vibe: sc.vibe, vibeConf: sc.vibeConf, genre: sc.genre, genreConf: sc.genreConf, energyMean: sc.energyMean, aggression: sc.aggression } : null
+    hardOnly, cozyOk, heavyForce, heavyWhy, emberBand, story: h ? h.why : null,
+    scan: sc ? { vibe: sc.vibe, danceability: sc.danceability ?? null, vibeConf: sc.vibeConf, genre: sc.genre, genreAudio: sc.genreAudio ?? null, genreConf: sc.genreConf, energyMean: sc.energyMean, aggression: sc.aggression, ember, heavy: sc.heavy ?? null, power: sc.power ?? null, soft: sc.soft ?? null, loudDense: !!sc.loudDense, metalTag: !!sc.metalTag, mode: sc.mode || null } : null
   };
 }
 

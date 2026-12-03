@@ -250,6 +250,63 @@ Clash Defiant is classical-tagged + high energy — pin must arm without metal h
 
 Ambient pads alone never softClear and never block martial.
 
+## Sound-first world routing + phone full scan (beta5)
+
+Copy of `/workspace/light-show-versions/AUDIO-SONGSCAN-CONTRACT-beta5.md` (Audio Pulse, Dec 2 2026). Where this disagrees with the mood3 section below, this wins.
+
+Darrell (relayed by bot 1, 5:48 PM PT): "the app needs to scan the audio itself". The world is chosen from the SOUND.
+Identity (ID3 genre, title, filename, lyrics) can only break a tie.
+
+### 1. New scan fields (`app.getSongScan()`, `director.songScan`, `globalThis.__LS_SONGSCAN__`)
+All gain-invariant (ratios / spectral shape / dB spans relative to the song's own level). Turning a file down 6, 10 or 14 dB
+does not change them (measured on 27 tracks × 0/−6/−10/−14 dB: `ember` drift ≤ 0.03 for 51 of 54 track×mode pairs, worst 0.10 = Cullah sampled, which stays far below the line).
+
+| Field | Range | Meaning |
+|---|---|---|
+| `ember` | 0..1, **0.5 = decision line** | `max(heavy, power)`. The single number that decides Heavy (ember_wasteland). |
+| `emberBand` | `'heavy'` \| `'close'` \| `'clear'` | `ember >= 0.5` / `0.4 <= ember < 0.5` / `< 0.4` |
+| `heavy` | 0..1 (0.5 line) | DISTORTION: median distortion of the song's loud 4 s windows (broadband flatness, 400 Hz–2 kHz flatness, brightness, hi-band share) + low-mid distortion floor (`ext.flatBp10`) + flatness + hi-band density. Continuous, no gates. |
+| `power` | 0..1 (0.5 line) | ORCHESTRAL-MARTIAL / dark action: heavy low end × sustained loudness over the whole song (coarse 1 s dB span) × compression (crest) × no pop kick grid, scaled by low-band hit density and darkness. Clash Defiant 0.89, Volatile Reaction 0.91; every other non-metal file ≤ 0.24. |
+| `soft` | 0..1 | soft timbre (unchanged formula; sampled mode now uses the real crest). Cozy needs `soft >= 0.75`. |
+| `heavyLegacy` | 0..1 | the beta4 `heavy` (diagnostic only — it had the hwFrac cliff that flipped JT Bruce 0.61 ↔ 0.32) |
+| `world` | object | components: `heavyRaw, dWin, dFloor, dFlat, dHi, powerGm, spanDb, pLow, pKick, pSus, pCrest, pDark, pGrid` |
+| `metalTag` | bool | identity only (ID3/styles text). **Tiebreak inside the close band, never a force.** |
+| `mode` | `'full'` \| `'sampled'` | **renamed from `'sampled30'`.** sampled = 12 evenly spread 5 s slices (60 s) |
+| `thread` | `'worker'` \| `'main'` | where the analysis ran |
+| `decodePath` | `'offline22k'` \| `'appctx'` | decoded at 22.05 kHz through an OfflineAudioContext, or the app context fallback |
+| `decodeMs, analysisMs, totalMs, projectedFullMs, budgetMs, sampleRate, specGainDb, workerErr, decodeErr` | | timing / provenance |
+| `energyP10/P50/P90` | 0..1 | **scale changed**: now `songLoudness` = linear dBFS over −70..0 (old scale floored at −30 dBFS so quiet or turned-down files read flat). Still only meaningful relative to each other; `sections[].loudness` and live `sectionLoudness` are unchanged in meaning (0 = this song's quiet floor, 1 = its loud ceiling) and are now gain-invariant (Gymnopedie 0 dB vs −10 dB median 0.70 vs 0.72). |
+
+Failed scan (decode error): `app.getSongScan()` returns `{ ok: false, failed: true, reason }` (was `null`, which looked like a mic).
+
+### 2. Routing rule (autoLook.collectAutoInputs, applied by Worlds' pickStyleFamily)
+1. `ember >= 0.5` → **Heavy (ember_wasteland), always.** A sad/longing lyric no longer beats heavy sound; a metal tag is not needed.
+2. `0.4 <= ember < 0.5` (close) → explicit metal/hard-rock/industrial/punk tag **or** a violent/war lyric breaks the tie to Heavy; otherwise `inputs.neutral = true` → **Cinematic** (a sad/horror lyric may still pick Sad/Horror). Never Cozy, never Happy pop.
+3. `ember < 0.4` → not Heavy. Nothing may route to Heavy: hardOnly is cleared, aggression capped at 0.55, `aggressive` vibe → `tense`, rock/metal genre words dropped.
+   Cozy needs `soft >= 0.75 && ember < 0.3 && !loudDense && aggression < 0.4`. Happy pop needs `ember < 0.4 && soft >= 0.25`.
+4. Genre for routing = `scan.genreAudio` (what the scan heard). The ID3/identity genre only fills in when the audio genre is ambiguous, and can never be a Heavy word.
+5. Scan failed → `cozyOk = candyOk = false`, `neutral` path → Cinematic (live pin may still earn Heavy from sound).
+6. No scan (mic): unchanged live path.
+
+New autoLook outputs: `inputs.emberBand`, `inputs.neutral`, `inputs.scanFailed`, `inputs.scan.{ember, power, genreAudio}`. `HEAVY_FORCE` kept as an alias of `EMBER_ON = 0.5`.
+
+### 3. Scene/Worlds edits made by Audio (surgical, please review — Scene Director)
+- `js/scene/styleFamilies.js` `pickStyleFamily`: `if (o.neutral && look not in {sad, horror, ember_wasteland}) return NEUTRAL_STYLE`.
+- `js/scene/styleFamilies.js` `ember_wasteland.pin = ['metal_hall']` — one location per Heavy song (Works Tester beta4 #6: 4–5-sample storm flickers inside metal_hall runs). Same world-pin pattern as sad/cinematic/cozy; `renderer.pinnedWorld()` already honours it. Remove the pin if mid-song world changes are wanted.
+- `js/director/autoLook.js`: routing above. `js/main.js`: failed-scan marker only.
+
+### 4. Live analyzer (Audio)
+With a scan, a song whose sound is clearly not heavy (`scan.ember < 0.4`) can no longer arm the live martial/storm pin
+(Gymnopedie armed it from ID3 'Classical' → chaos 0.63); if it is also soft (`soft >= 0.6`) it soft-clears. Heavy/close songs
+(Clash, NIN, all metal) keep the pin exactly as before. No scan (mic): unchanged. Night Owl still soft-clears.
+
+### 5. Phone path
+Decode at 22.05 kHz via `OfflineAudioContext(1, 1, 22050).decodeAudioData` (5-min stereo ≈ 53 MB float instead of ≈ 115 MB at
+48 kHz; every device analyses the same rate), downmix to mono on the main thread (chunked), analyse the WHOLE song in a module
+Web Worker (`js/audio/songScanWorker.js`), progress in the existing `#status-line` ("Scanning song… N%"). Main-thread fallback
+(chunked + yields) if Workers fail. Sampled fallback only when the projected analysis exceeds 24 s (worker) / 9 s (main).
+QA switches: `?scanmode=sampled` (force sampled), `?scanworker=0` (force main thread).
+
 ## Song pre-scan + live listening + relative loudness (mood3)
 
 Full contract (verbatim copy kept in /workspace/light-show-versions/AUDIO-SONGSCAN-CONTRACT-mood3.md):
@@ -272,11 +329,11 @@ Where to read it (same object everywhere, `null` for mic or if decode failed):
 | Field | Type | Meaning |
 |---|---|---|
 | `ok` | bool | true when the scan is usable |
-| `mode` | `'full'` \| `'sampled30'` | whole song, or 6×5 s evenly spread slices when the phone budget (2.8 s incl. decode) would be blown |
+| `mode` | `'full'` \| `'sampled'` | beta5: whole song (default everywhere, Web Worker), or 12×5 s evenly spread slices if the projected analysis exceeds 24 s worker / 9 s main thread (was `'sampled30'`, 6×5 s, 2.8 s budget) |
 | `duration` | s | track length |
 | `energyMean` | 0..1 | mean perceived energy (loudness + spectral activity) over audible seconds — **song character, not a relative level** |
 | `energyPeak` | 0..1 | 95th-percentile 1 s perceived energy (same flux-blended scale as `energyMean`) |
-| `energyP10`, `energyP50`, `energyP90` | 0..1 | **canonical relative-loudness anchors.** Percentiles of audible 1 s RMS loudness. Scale: −30 dBFS → 0, −8 dBFS → 1 (`perceivedLoudness`). Full mode uses analysis 1 s RMS; sampled30 uses the whole-song coarse 1 s RMS pass. **Not the same number as energyMean** (that one also blends spectral flux). |
+| `energyP10`, `energyP50`, `energyP90` | 0..1 | **canonical relative-loudness anchors.** Percentiles of audible 1 s RMS loudness. Scale (beta5): `songLoudness` = −70 dBFS → 0, 0 dBFS → 1 (was −30..−8 `perceivedLoudness`, which floored quiet files). Full mode uses analysis 1 s RMS; sampled30 uses the whole-song coarse 1 s RMS pass. **Not the same number as energyMean** (that one also blends spectral flux). |
 | `dynamics` | 0..1 | loud vs quiet spread (0 = flat/brickwalled, 1 = wide) |
 | `aggression` | 0..1 | distortion/noisiness + brightness + loudness + compression + flux; orchestral-martial floor 0.58+ |
 | `danceability` | 0..1 | pulse clarity (full + low band), onset rate, tempo fit |
@@ -331,3 +388,11 @@ Rules:
 Mapping helper (shared): `relativeLoudness(energy, p10, p90)` in `js/audio/songScan.js`.
 
 Harnesses: /workspace/light-show-qa/harness/{songscan-harness.mjs, live-analyzer-harness.mjs, scan-browser-run.mjs}.
+
+### `loudnessCeiling` (beta5 must-fix #5, Gymnopedie 0 dB was going loud; **beta5b soft knee**)
+- Scan field `loudnessCeiling` (0.62..1). It's 1 unless the song is clearly soft and not heavy: `ember < 0.4` → `1 - 0.38*clamp01((soft-0.6)/0.3)`. Both inputs are gain-invariant, so the ceiling doesn't change with file level.
+- Applied in BOTH `sections[].loudness` (`songScan.js`) and live `sectionLoudness` (`analyzer.js`, scan source only) via `applyLoudnessCeiling(L, ceil)`:
+  - **beta5 (wrong):** `L * ceil`, which dropped quiet/mid values ~38% on Night Owl, Gymnopedie and Carefree and flattened cozy builds (Scene quiet-side intensity is `rel/0.66`).
+  - **beta5b:** soft knee `L <= 0.5 ? L : 0.5 + (L - 0.5) * (ceil - 0.5) / 0.5`. Values at or below 0.5 are unchanged; peaks still land at the ceiling (0.62), under Scene's loud line (0.75).
+- Effect: Gymnopedie / Carefree / Night Owl never reach a loud `compMode`. Chaos stays on the quiet-side formula (max ~0.09; measured Gymnopedie chaos <= 0.1). Clegg and other songs with `ceil=1` are unchanged and keep their peaks. Riley (~0.77–0.83) and Josh (~0.97–1) can still touch loud. Heavy/close/pop/funk stay at 1.
+- **Scene Director note:** composition.js is untouched. Only the loudness signal it reads is kneed, not multiplied, for soft songs.

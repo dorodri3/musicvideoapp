@@ -5,7 +5,7 @@
  * and picks quiet vs loud with hysteresis, switching only at section boundaries (no mid-phrase flicker).
  * Visual reads directive.composition.
  */
-import { styleComposition } from '../scene/styleFamilies.js?v=beta2';
+import { styleComposition } from '../scene/styleFamilies.js?v=beta5b';
 
 const FOCAL_U = { edge: 0.15, thirds: 0.64, center: 0.5, scattered: 0.5 };
 const COLOR = { // drives grade intent where Worlds' table is prose

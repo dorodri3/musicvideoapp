@@ -30,6 +30,8 @@ export const STYLE_FAMILIES = Object.freeze({
   cinematic: {
     label: 'Cinematic', render: 'painted',
     members: ['cathedral_space', 'space', 'storm', 'misty_lake', 'dream_clouds'],
+    // beta4 world-pin: ONE location per video (Volatile Reaction cut misty_lake -> storm mid-song). Storm holds loud + quiet.
+    pin: ['storm'],
     peak: ['storm', 'space', 'cathedral_space'], calm: ['misty_lake', 'dream_clouds'],
     grade: { key: '255,190,120', shadow: '10,40,50', rim: '255,200,140', mist: '170,200,210', vignette: 0.35 }
   },
@@ -64,6 +66,8 @@ export const STYLE_FAMILIES = Object.freeze({
     label: 'Heavy / evil', render: 'painted',
     // Contains the full HARD_LOCK allowlist — hardOnly never has to leave this style.
     members: ['apocalyptic_warzone', 'metal_hall', 'red_void', 'storm', 'reality_fracture', 'burning_desert', 'industrial_tunnel'],
+    // beta5 world-pin (Works Tester beta4 #6: 4-5 sample storm flickers inside metal_hall runs): ONE location per song.
+    pin: ['metal_hall'],
     peak: ['apocalyptic_warzone', 'reality_fracture', 'metal_hall', 'red_void'], calm: ['storm', 'industrial_tunnel', 'burning_desert'],
     grade: { key: '255,140,60', shadow: '18,10,10', rim: '255,80,50', mist: '120,80,70', vignette: 0.42 }
   },
@@ -183,7 +187,8 @@ const GENTLE_LM = /tender|love|home|gentle|warm|devotion|lullaby/;
 const COZY_GENRE = /^(folk|folk_pastoral|country|country_road|acoustic|singer_songwriter)$/;
 const COZY_SOUL = /^(rnb|r&b|soul|soul_room|neo_soul|intimate)$/;
 /** Host look for the Cozy variant, or null. Breakup/grief lyrics never reach here (Sad wins first). */
-function cozyHost({ g = '', v = '', lm = '', energy = 0, aggression = 0 }) {
+function cozyHost({ g = '', v = '', lm = '', energy = 0, aggression = 0, cozyOk = true }) {
+  if (cozyOk === false) return null; // beta3: cozy needs positive soft/quiet evidence (autoLook.cozyOk)
   if (energy >= 0.45 || aggression >= 0.4) return null;
   if (GENTLE_LM.test(lm) || COZY_SOUL.test(g) && (GENTLE_LM.test(lm) || /^(warm|warm_night|intimate|peaceful)$/.test(v))) return 'cozy';
   if (/^(peaceful|warm|warm_night|intimate|cozy|nature)$/.test(v) || COZY_GENRE.test(g)) return 'cozy';
@@ -196,15 +201,30 @@ export function pickStyle(o = {}) {
   const lm = String(o.lyricMood || '').toLowerCase();
   if (o.hardOnly || /breakup|heartbreak|grief|loss|lonely|longing|dread|haunt|fear|horror/.test(lm)) return { look, variant: null };
   const host = cozyHost({ g: String(o.genreFamily || '').toLowerCase(), v: String(o.vibeFamily || '').toLowerCase(), lm,
-    energy: +o.energy || 0, aggression: +o.aggression || 0 });
+    energy: +o.energy || 0, aggression: +o.aggression || 0, cozyOk: o.cozyOk });
   return { look, variant: null }; // cozy is a lock now; variant kept for API compat
 }
-export function pickStyleFamily({ chip, genreFamily, vibeFamily, packFamily, preset, hardOnly,
-  lyricMood, energy = 0, aggression = 0 } = {}) {
+/** beta3: the safe neutral look when nothing else is earned. Never Cozy (cozy must be earned by soft audio). */
+export const NEUTRAL_STYLE = 'cinematic';
+export function pickStyleFamily(o = {}) {
+  const { chip, cozyOk, candyOk } = o;
   if (chip && chip !== 'auto') {
     const c = STYLE_FAMILIES[chip] ? chip : styleForChip(chip);
     if (c) return toFive(c);
   }
+  const look = pickStyleFamilyRaw(o);
+  // beta3: every route that collapses into Cozy (warm vibe, peaceful->golden_pastoral, folk, gentle lyric)
+  // is refused unless the caller proved soft/quiet audio. Loud or dense music lands on the neutral look.
+  if (look === 'cozy' && cozyOk === false) return NEUTRAL_STYLE;
+  // beta4: Happy pop needs pop evidence (no heavy-guitar read); otherwise the neutral look, never pop by default.
+  if (look === 'candy_pop' && candyOk === false) return NEUTRAL_STYLE;
+  // beta5 (Audio Pulse, sound-first routing): autoLook sets neutral when the sound is too close to call and no tag/lyric
+  // broke the tie, or the scan failed. Only a sad/horror lyric read may still pick its look; everything else is Cinematic.
+  if (o.neutral && look !== 'sad' && look !== 'horror' && look !== 'ember_wasteland') return NEUTRAL_STYLE;
+  return look;
+}
+function pickStyleFamilyRaw({ genreFamily, vibeFamily, packFamily, preset, hardOnly,
+  lyricMood, energy = 0, aggression = 0, cozyOk } = {}) {
   if (hardOnly) return 'ember_wasteland';
   const lm = String(lyricMood || '').toLowerCase();
   if (/breakup|heartbreak|grief|loss|lonely|longing/.test(lm)) return 'sad';
@@ -216,11 +236,11 @@ export function pickStyleFamily({ chip, genreFamily, vibeFamily, packFamily, pre
   // aggressive + tense/chaotic beats genre (martial pin that missed hardOnly)
   if (aggression >= 0.6 && /^(scary|tense|chaotic|aggressive|chaos)$/.test(v) && !EDM_GENRES.test(g)) return 'ember_wasteland';
   // quiet + warm/gentle, no sad lyric -> Cozy VARIANT (Night Owl rule: peaceful is never Sad)
-  const cz = cozyHost({ g, v, lm, energy, aggression });
+  const cz = cozyHost({ g, v, lm, energy, aggression, cozyOk });
   if (cz) return cz;
   if (SPLIT_GENRES.test(g)) {
     if (aggression >= 0.6 || lm === 'violent') return 'ember_wasteland';
-    if (energy >= 0.45) return 'candy_pop';
+    if (energy >= 0.45 || v === 'groove') return 'candy_pop'; // beta4: an upbeat/danceable read is not volume-dependent (turned-down Cullah went sad)
     return 'sad';
   }
   if (EDM_GENRES.test(g)) return aggression >= 0.88 ? 'ember_wasteland' : 'candy_pop';

@@ -33,7 +33,7 @@
  *   ember_wasteland: defiant, scan, turn, brace, raise_fists, step_back, headbang (SKIP)
  */
 
-import { smooth01 } from './framing.js?v=beta2';
+import { smooth01 } from './framing.js?v=beta5b';
 
 /** Normalized (u, v) screen/plate defaults (0,0 = top-left, 0.5,0.5 = center). */
 export const EVENT_DEFAULT_TARGETS = Object.freeze({

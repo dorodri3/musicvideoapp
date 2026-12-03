@@ -4,8 +4,8 @@
  * Candidates scored by duration + name similarity; prefers synced lyrics.
  * Lyrics Brain idgate (20261019): song-ID sanity gate (rules 1-4) + offline .lrc fallback.
  */
-import { cleanTitle, cleanArtist } from '../song/identity.js?v=beta2';
-import { APP_BASE } from '../config.js?v=beta2';
+import { cleanTitle, cleanArtist } from '../song/identity.js?v=beta5b';
+import { APP_BASE } from '../config.js?v=beta5b';
 
 const TIMESTAMP_RE = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 const LRC_LINE_RE = /^((?:\[\d{1,2}:\d{2}(?:\.\d{1,3})?\])+)\s*(.*)$/;
