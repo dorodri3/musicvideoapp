@@ -2,8 +2,8 @@ import {
   resolveExplicitGenre,
   leanGenreFromAudio,
   HARSH_PROTECTED
-} from './genreFamily.js?v=beta5b';
-import { songLoudness, relativeLoudness, applyLoudnessCeiling, EMBER_CLOSE } from './songScan.js?v=beta5b';
+} from './genreFamily.js?v=beta5c';
+import { songLoudness, relativeLoudness, applyLoudnessCeiling, EMBER_CLOSE, EMBER_ON } from './songScan.js?v=beta5c';
 
 /**
  * Audio analyzer: RMS, peak, centroid, flux, bass/mid/treble,
@@ -1064,7 +1064,8 @@ export class AudioAnalyzer {
     // clearly not heavy (scan.ember < EMBER_CLOSE) never arms the live martial/storm pin; if it is also soft it soft-clears.
     // Heavy or close songs (Clash, NIN, metal) keep the live pin exactly as before. No scan (mic): unchanged.
     const scanG = this._songScan && Number.isFinite(+this._songScan.ember) ? this._songScan : null;
-    const scanNotHeavy = !!scanG && +scanG.ember < EMBER_CLOSE;
+    // beta5c: a close-band song (0.4..0.5) without a metal tag routes neutral (not Heavy), so it no longer arms the pin either.
+    const scanNotHeavy = !!scanG && (+scanG.ember < EMBER_CLOSE || (+scanG.ember < EMBER_ON && !scanG.metalTag));
     const scanSoft = scanNotHeavy && (+scanG.soft || 0) >= 0.6;
     const fam = ctx.genreFamily || 'unknown';
     const tex = ctx.texture || {};

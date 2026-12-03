@@ -29,10 +29,13 @@ export const STYLE_FAMILIES = Object.freeze({
   },
   cinematic: {
     label: 'Cinematic', render: 'painted',
-    members: ['cathedral_space', 'space', 'storm', 'misty_lake', 'dream_clouds'],
-    // beta4 world-pin: ONE location per video (Volatile Reaction cut misty_lake -> storm mid-song). Storm holds loud + quiet.
-    pin: ['storm'],
-    peak: ['storm', 'space', 'cathedral_space'], calm: ['misty_lake', 'dream_clouds'],
+    // beta5c: (Darrell Dec 2 "it only does evil scenery") cinematic is BRIGHT by default: dream_clouds (golden sunset clouds) /
+    // space (nebula + ringed planet, epic awe) / misty_lake (calm). 'storm' (lightning sea) is kept ONLY for a song that sounds
+    // tense/dark (autoLook.cinWorld -> setStyleWorld). cathedral_space (dim nave, light rays) stays a member, not a default.
+    members: ['dream_clouds', 'space', 'cathedral_space', 'misty_lake', 'storm'],
+    // beta5c: world-pin (was beta4 storm): ONE location per video; the pin is the per-song world from setStyleWorld (default dream_clouds).
+    pin: ['dream_clouds'],
+    peak: ['space', 'cathedral_space', 'dream_clouds'], calm: ['misty_lake', 'dream_clouds'],
     grade: { key: '255,190,120', shadow: '10,40,50', rim: '255,200,140', mist: '170,200,210', vignette: 0.35 }
   },
   cozy: {
@@ -136,8 +139,14 @@ export const PAINTED = Object.freeze(['meadow_fauna', 'misty_lake', 'forest', 'd
 export function paintedInStyle(id) { return presetsInStyle(id).filter(p => PAINTED.includes(p)); }
 /** Usable worlds for a locked style: painted-only when the family has >=3 plates. */
 /** World-pin wins: a pinned family shows exactly that location for the whole song. */
-export function lockedWorlds(id) { const pin = STYLE_FAMILIES[id]?.pin; if (pin && pin.length) return pin.slice(); const p = paintedInStyle(id); return p.length >= 3 ? p : presetsInStyle(id); }
-export function pinnedWorld(id) { return STYLE_FAMILIES[id]?.pin?.[0] || null; }
+export function lockedWorlds(id) { const pin = pinnedWorld(id) ? [pinnedWorld(id)] : STYLE_FAMILIES[id]?.pin; if (pin && pin.length) return pin.slice(); const p = paintedInStyle(id); return p.length >= 3 ? p : presetsInStyle(id); }
+// beta5c: the Cinematic world is chosen PER SONG by autoLook (cinWorld): bright by default, storm only when the song is tense/dark.
+const CIN_WORLDS = ['dream_clouds', 'space', 'misty_lake', 'cathedral_space', 'storm'];
+let CIN_WORLD = 'dream_clouds';
+export function setStyleWorld(style, world) { if (style === 'cinematic') CIN_WORLD = CIN_WORLDS.includes(world) ? world : 'dream_clouds'; }
+/** beta5c: true when the locked Cinematic song is NOT a dark/tense one (bright grade, no storm/lightning). */
+export function cinematicBright() { return CIN_WORLD !== 'storm'; }
+export function pinnedWorld(id) { return id === 'cinematic' ? CIN_WORLD : (STYLE_FAMILIES[id]?.pin?.[0] || null); }
 /** Chips with a fully built family (>=3 painted plates, one grade). Sad + Sci-Fi wait on new plates. */
 /** bot 1 live picker (Nov 24): Auto + Cinematic + Horror + Sad, single-select. Auto = no chip. */
 export const READY_CHIPS = Object.freeze(['auto', 'cinematic', 'horror', 'sad']);
@@ -150,7 +159,9 @@ export function getStyleFamily(id) { return STYLE_FAMILIES[id] || null; }
 export function styleFamilyOf(preset) { return HOME[preset] || null; }
 export function presetsInStyle(id) { return (STYLE_FAMILIES[id]?.members || []).slice(); }
 export function isPresetInStyle(preset, id) { return !!STYLE_FAMILIES[id]?.members.includes(preset); }
-export function styleGrade(id) { return STYLE_FAMILIES[id]?.grade || STYLE_FAMILIES[DEFAULT_STYLE].grade; }
+// beta5c: bright Cinematic grade: lifted blue shadows (never near-black), golden key, light vignette, no crush / teal wash.
+const CIN_BRIGHT_GRADE = Object.freeze({ key: '255,208,150', shadow: '46,60,98', rim: '255,226,172', mist: '205,222,240', accent: '255,226,170', vignette: 0.2, desat: 0.02, tint: 0.1, crush: 0.04, teal: 0.05 });
+export function styleGrade(id) { if (id === 'cinematic' && cinematicBright()) return CIN_BRIGHT_GRADE; return STYLE_FAMILIES[id]?.grade || STYLE_FAMILIES[DEFAULT_STYLE].grade; }
 export function peakPresetsInStyle(id) { return (STYLE_FAMILIES[id]?.peak || []).slice(); }
 export function calmPresetsInStyle(id) { return (STYLE_FAMILIES[id]?.calm || []).slice(); }
 
@@ -206,13 +217,29 @@ export function pickStyle(o = {}) {
 }
 /** beta3: the safe neutral look when nothing else is earned. Never Cozy (cozy must be earned by soft audio). */
 export const NEUTRAL_STYLE = 'cinematic';
+const EMBERISH = /^(rock_metal|metal|metal_industrial|hard_rock|hardcore|punk|heavy|experimental|chaos|chaotic|warzone|metal_hall|industrial|aggressive|epic|apocalyptic_warzone|red_void|storm|reality_fracture|burning_desert)$/;
 export function pickStyleFamily(o = {}) {
   const { chip, cozyOk, candyOk } = o;
   if (chip && chip !== 'auto') {
     const c = STYLE_FAMILIES[chip] ? chip : styleForChip(chip);
     if (c) return toFive(c);
   }
-  const look = pickStyleFamilyRaw(o);
+  let look = pickStyleFamilyRaw(o);
+  // beta5c (Audio Pulse, Darrell Dec 2 "soft songs get evil ember too"): ember_wasteland needs HEAVY SOUND evidence.
+  // When autoLook says the scan is not Heavy (emberBlocked), no genre table, vibe, pack, preset home, epic chip key or
+  // violent lyric may land on ember: re-pick with those inputs neutralised; a violent/war lyric on a non-heavy song is
+  // Cinematic (drama, not metal). Mic / no-scan path (emberBlocked undefined) is unchanged.
+  if (look === 'ember_wasteland' && o.emberBlocked && !o.hardOnly) {
+    const lm0 = String(o.lyricMood || '').toLowerCase();
+    if (/violent|rage|anger|war/.test(lm0)) look = NEUTRAL_STYLE;
+    else {
+      const strip = (k) => (k && EMBERISH.test(String(k).toLowerCase()) ? null : k);
+      look = pickStyleFamilyRaw({ ...o, hardOnly: false, aggression: Math.min(+o.aggression || 0, 0.55),
+        genreFamily: strip(o.genreFamily), vibeFamily: strip(o.vibeFamily), packFamily: strip(o.packFamily),
+        preset: HOME[o.preset] === 'ember_wasteland' ? null : o.preset });
+      if (look === 'ember_wasteland') look = NEUTRAL_STYLE;
+    }
+  }
   // beta3: every route that collapses into Cozy (warm vibe, peaceful->golden_pastoral, folk, gentle lyric)
   // is refused unless the caller proved soft/quiet audio. Loud or dense music lands on the neutral look.
   if (look === 'cozy' && cozyOk === false) return NEUTRAL_STYLE;
@@ -224,7 +251,7 @@ export function pickStyleFamily(o = {}) {
   return look;
 }
 function pickStyleFamilyRaw({ genreFamily, vibeFamily, packFamily, preset, hardOnly,
-  lyricMood, energy = 0, aggression = 0, cozyOk } = {}) {
+  lyricMood, energy = 0, aggression = 0, cozyOk, emberBlocked } = {}) {
   if (hardOnly) return 'ember_wasteland';
   const lm = String(lyricMood || '').toLowerCase();
   if (/breakup|heartbreak|grief|loss|lonely|longing/.test(lm)) return 'sad';
@@ -244,6 +271,10 @@ function pickStyleFamilyRaw({ genreFamily, vibeFamily, packFamily, preset, hardO
     return 'sad';
   }
   if (EDM_GENRES.test(g)) return aggression >= 0.88 ? 'ember_wasteland' : 'candy_pop';
+  // beta5c: a scanned, NOT-heavy, energetic upbeat/dance read with no lyric mood is Happy pop. Loud limited masters carry
+  // aggression >= 0.4 (it is loudness-driven), which used to drop them through groove -> city_night -> Sad (Starfrosch
+  // 'Hands Up' at -7 LUFS). candyOk still vetoes it in pickStyleFamily.
+  if (emberBlocked && v === 'groove' && energy >= 0.45 && !lm) return 'candy_pop';
   // bright, non-aggressive, no lyric mood on an ambiguous genre -> Happy (Quirky read as indie)
   if (BRIGHT_OK.test(g) && !lm && energy >= 0.45 && aggression < 0.4) return 'candy_pop';
   for (const k of [genreFamily, vibeFamily, packFamily]) {
@@ -384,8 +415,10 @@ export function styleComposition(id, { energy = 0.5 } = {}) {
 }
 
 export function styleKit(id) {
-  const k = STYLE_KITS[id] || STYLE_KITS[COLLAPSE[id]];
+  let k = STYLE_KITS[id] || STYLE_KITS[COLLAPSE[id]];
   if (!k) return null;
+  // beta5c: a bright Cinematic song never shows storm / lightning / stormy sea (also switches Visual's soft clamp on: no hard polarity)
+  if (k === STYLE_KITS.cinematic && cinematicBright()) k = { ...k, never: [...k.never, 'storm', 'stormy sky', 'lightning'] };
   const c = k.character;
   return { ...k, figure: { ...c, outfit: c.costume, wardrobe: c.costume, prop: c.prop },
     composition: STYLE_COMPOSITION[id] || STYLE_COMPOSITION[toFive(id)] || null };

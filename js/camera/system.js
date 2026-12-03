@@ -50,7 +50,7 @@ import {
   clampZoomToRange,
   decayToward,
   smooth01,
-} from './framing.js?v=beta5b';
+} from './framing.js?v=beta5c';
 import {
   CAMERA_STYLE_PROFILES,
   FALLBACK_PROFILE_ID,
@@ -61,7 +61,7 @@ import {
   pickCameraStyleProfile,
   profileForStyleLock,
   readStyleLock,
-} from './styleProfile.js?v=beta5b';
+} from './styleProfile.js?v=beta5c';
 import {
   COMPOSITION_TILT_MAX,
   chaosAmount,
@@ -75,7 +75,7 @@ import {
   sadReactionOffset,
   whipAmplitude,
   whipDirectionX,
-} from './composition.js?v=beta5b';
+} from './composition.js?v=beta5c';
 
 const STYLE_DEBOUNCE_SEC = 0.15;
 const LENS_BLEND_SEC = 0.75;
@@ -123,7 +123,7 @@ function blendLens(fromProf, toProf, t) {
     },
   };
 }
-import { ReactionBeatTracker } from './reactions.js?v=beta5b';
+import { ReactionBeatTracker } from './reactions.js?v=beta5c';
 
 export class CameraSystem {
   constructor() {

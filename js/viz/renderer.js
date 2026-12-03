@@ -3,16 +3,16 @@
  * Roles animate HOW the world moves; lyrics direct WHAT world.
  * Prefer audio.roles || audio.instruments (see js/audio/ROLES.md).
  */
-import { ContinuityEngine } from '../scene/continuity.js?v=beta5b';
-import { CameraSystem } from '../camera/system.js?v=beta5b';
-import { LightingSystem } from '../lighting/system.js?v=beta5b';
-import { TypographySystem, TYPO_BUILD } from '../typography/system.js?v=beta5b';
-import { resolveCastLook, drawCastFigure, drawRoleAgentFx, drawWeaponProp, ARCHETYPE_IDS, OUTFIT_IDS } from './castLibrary.js?v=beta5b';
-import { getMotionComfort } from '../a11y/motionPrefs.js?v=beta5b';
-import { ArtPlates, ART_WORLDS, drawHumanSilhouette, drawPorchChairFront } from './artPlates.js?v=beta5b';
-import { drawPerformer, roleLook } from './performers.js?v=beta5b';
-import { VISUAL_STYLES, STYLE_GRADES, normStyle, resolveKit, applyStyleGrade, KitPainter, resolveComposition, capKit, applyComposition, neverHas } from './styleKit.js?v=beta5b';
-import { styleFamilyOf, pinnedWorld } from '../scene/styleFamilies.js?v=beta5b';
+import { ContinuityEngine } from '../scene/continuity.js?v=beta5c';
+import { CameraSystem } from '../camera/system.js?v=beta5c';
+import { LightingSystem } from '../lighting/system.js?v=beta5c';
+import { TypographySystem, TYPO_BUILD } from '../typography/system.js?v=beta5c';
+import { resolveCastLook, drawCastFigure, drawRoleAgentFx, drawWeaponProp, ARCHETYPE_IDS, OUTFIT_IDS } from './castLibrary.js?v=beta5c';
+import { getMotionComfort } from '../a11y/motionPrefs.js?v=beta5c';
+import { ArtPlates, ART_WORLDS, drawHumanSilhouette, drawPorchChairFront } from './artPlates.js?v=beta5c';
+import { drawPerformer, roleLook } from './performers.js?v=beta5c';
+import { VISUAL_STYLES, STYLE_GRADES, normStyle, resolveKit, applyStyleGrade, KitPainter, resolveComposition, capKit, applyComposition, neverHas } from './styleKit.js?v=beta5c';
+import { styleFamilyOf, pinnedWorld } from '../scene/styleFamilies.js?v=beta5c';
 
 /** style1: merge (never clobber) QA fields into globalThis.__LS_ART__. */
 function artLog(fields) {

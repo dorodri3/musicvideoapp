@@ -6,7 +6,7 @@
  * heavy sound -> Heavy always; close -> identity tiebreak or neutral; clear -> identity can't force Heavy.
  * Contract: js/audio/ROLES.md § "Sound-first world routing + phone full scan (beta5)".
  */
-import { pickStyle } from '../scene/styleFamilies.js?v=beta5b';
+import { pickStyle } from '../scene/styleFamilies.js?v=beta5c';
 
 /** beta5: sound-only lines on scan.ember (mirrors songScan EMBER_ON / EMBER_CLOSE). HEAVY_FORCE kept as an alias. */
 export const EMBER_ON = 0.5;
@@ -59,7 +59,7 @@ export function collectAutoInputs(s = {}) {
   // ---- beta5 SOUND-FIRST routing (Darrell Dec 2 "the app needs to scan the audio itself") ----
   // scan.ember = max(heavy distortion, orchestral-martial power), gain-invariant, 0.5 = decision line.
   //   ember >= EMBER_ON            -> Heavy (ember_wasteland). ALWAYS: no lyric, tag or title can move it.
-  //   EMBER_CLOSE <= ember < ON    -> too close on sound: an explicit metal/hard tag or a violent lyric breaks the tie
+  //   EMBER_CLOSE <= ember < ON    -> too close on sound: only an explicit metal/hard tag breaks the tie (beta5c: lyrics no longer do)
   //                                   to Heavy; otherwise the neutral look (never cozy, never pop).
   //   ember < EMBER_CLOSE          -> not Heavy; identity can NOT force Heavy. Cozy still needs soft audio, pop needs pop audio.
   // Identity (ID3 genre / title / lyrics) only picks among the looks the sound allows.
@@ -81,12 +81,13 @@ export function collectAutoInputs(s = {}) {
     const metalId = !!sc.metalTag || /metal|thrash|grind|djent|hardcore|doom|hard.?rock|industrial|punk/.test(String(s.genre || '').toLowerCase());
     if (emberBand === 'heavy') { heavyForce = true; heavyWhy = `sound: ember=${ember} (heavy=${sc.heavy} power=${sc.power ?? '-'})`; }
     else if (emberBand === 'close') {
-      const violent = /violent|rage|anger|war/.test(lyricMood) || /betrayal_anger|war_conflict/.test(String(s.storyRead?.situation?.type || ''));
-      if (metalId || violent) { heavyForce = true; heavyWhy = `tiebreak(${metalId ? 'tag' : 'lyric'}): ember=${ember} close`; }
+      // beta5c: only an explicit metal/hard TAG breaks a close call to Heavy. A violent/war lyric is not heavy evidence
+      // (Josh Woodward 'Fight the Sea', ProleteR 'April Showers' went ember on lyrics alone).
+      if (metalId) { heavyForce = true; heavyWhy = `tiebreak(tag): ember=${ember} close`; }
       else { neutral = true; heavyWhy = `close ember=${ember}: neutral`; }
     }
     // Not Heavy on sound: nothing downstream may route to Heavy (live pin, loud-dBFS aggression, genre tables).
-    if (!heavyForce) { hardOnly = false; aggression = Math.min(aggression, 0.55); if (vibeFamily === 'aggressive') vibeFamily = 'tense'; if (genre && /^(rock|noise|metal|punk|industrial|heavy|epic)$/.test(genre)) genre = ''; }
+    if (!heavyForce) { hardOnly = false; aggression = Math.min(aggression, 0.55); if (vibeFamily === 'aggressive') vibeFamily = 'tense'; if (genre && /^(rock|noise|metal|punk|industrial|heavy|epic|rock_metal|metal_industrial|hard_rock|hardcore|experimental)$/.test(genre)) genre = ''; }
   }
   const h = storyHints(s.storyRead, { energy, aggression });
   if (h) {
@@ -107,11 +108,25 @@ export function collectAutoInputs(s = {}) {
     : (energy < 0.35 && aggression < 0.3));
   // Happy pop needs POP evidence: clearly not heavy on sound, not a muddy/dark bed.
   const candyOk = !neutral && !scanFailed && (!sc || (ember < EMBER_CLOSE && !((+sc.soft) < 0.25)));
+  // beta5c: which Cinematic world this song gets (used only when the style lands on cinematic). Darrell Dec 2 "it only does
+  // evil scenery": cinematic must be bright/dreamy/epic by default. 'storm' (lightning sea) only when the song EARNS dark:
+  // the scan heard tense (or aggressive + hard-hitting), or a violent/dread lyric/story AND the sound is hard (aggression >= 0.6).
+  const aggRaw = sc ? (+sc.aggression || 0) : aggression;
+  const lmFinal = String(lyricMood || '');
+  const darkSound = sc ? (sc.vibe === 'tense' || (sc.vibe === 'aggressive' && aggRaw >= 0.6)) : scary >= 0.5;
+  const darkLyric = /dread|haunt|fear|horror|violent|rage|anger/.test(lmFinal) && (sc ? aggRaw >= 0.6 : scary >= 0.3);
+  const epicHeard = sc && (/^(soundtrack|classical|orchestral|epic_score|electronic|ambient)$/.test(String(sc.genreAudio || '').toLowerCase())
+    || /soundtrack|classical|score|epic|orchestral|electronic|trance|synth/.test(String(sc.genre || s.genre || '').toLowerCase()));
+  const cinWorld = darkSound || darkLyric ? 'storm' : epicHeard ? 'space' : 'dream_clouds';
+  const cinWhy = cinWorld === 'storm' ? (darkSound ? 'dark:sound(' + (sc ? sc.vibe : 'scary') + ')' : 'dark:lyric+hard') : cinWorld === 'space' ? 'epic:genre' : 'bright';
   return {
+    cinWorld, cinWhy,
     candyOk, neutral, scanFailed,
     genreFamily: genre || null, vibeFamily, packFamily: pack, preset: s.preset || null,
     lyricMood: lyricMood || null, energy, aggression,
     hardOnly, cozyOk, heavyForce, heavyWhy, emberBand, story: h ? h.why : null,
+    // beta5c: a scanned song that is NOT Heavy on sound may never land in ember_wasteland (styleFamilies enforces it).
+    emberBlocked: !!sc && !heavyForce,
     scan: sc ? { vibe: sc.vibe, danceability: sc.danceability ?? null, vibeConf: sc.vibeConf, genre: sc.genre, genreAudio: sc.genreAudio ?? null, genreConf: sc.genreConf, energyMean: sc.energyMean, aggression: sc.aggression, ember, heavy: sc.heavy ?? null, power: sc.power ?? null, soft: sc.soft ?? null, loudDense: !!sc.loudDense, metalTag: !!sc.metalTag, mode: sc.mode || null } : null
   };
 }

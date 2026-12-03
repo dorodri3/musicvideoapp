@@ -5,7 +5,7 @@
  * and picks quiet vs loud with hysteresis, switching only at section boundaries (no mid-phrase flicker).
  * Visual reads directive.composition.
  */
-import { styleComposition } from '../scene/styleFamilies.js?v=beta5b';
+import { styleComposition, cinematicBright } from '../scene/styleFamilies.js?v=beta5c';
 
 const FOCAL_U = { edge: 0.15, thirds: 0.64, center: 0.5, scattered: 0.5 };
 const COLOR = { // drives grade intent where Worlds' table is prose
@@ -96,7 +96,8 @@ export class CompositionDirector {
     const intensity = loud ? 0.55 + 0.4 * xL : heavy ? 0.47 + 0.18 * xQ : 0.3 + 0.25 * xQ;
     const layout = s.variant === 'cozy' ? 'cozy' : look;
     const base = styleComposition(layout, { energy: loud ? 1 : 0 });
-    const col = COLOR[layout] || COLOR[look] || COLOR.cinematic;
+    // beta5c: a bright Cinematic song (not storm) gets a lifted palette: fuller saturation, warm golden, gentle contrast (no near-black grade)
+    const col = look === 'cinematic' && layout === 'cinematic' && cinematicBright() ? { saturation: 0.85, warmth: 0.35, contrast: 0.36 } : (COLOR[layout] || COLOR[look] || COLOR.cinematic);
     const ex = base.expression || {};
     const motionMul = loud ? 0.6 + 0.5 * xL : Math.min(0.5, (ex.motion ?? 0.3) * (0.6 + intensity * 0.8));
     // same formula Visual's resolveComposition uses, emitted so HUD/QA read one number

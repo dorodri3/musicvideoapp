@@ -27,7 +27,7 @@
  * composition.variant === 'cozy' is INERT here. Cozy is a locked sixth
  * styleLock mapped to the cozy_dolly profile, not a composition variant.
  */
-import { smooth01 } from './framing.js?v=beta5b';
+import { smooth01 } from './framing.js?v=beta5c';
 
 export const INTENSITY_DEADZONE = 0.32;
 export const INTENSITY_FULL = 0.85;

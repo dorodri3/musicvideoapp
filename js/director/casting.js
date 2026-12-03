@@ -10,7 +10,7 @@
 let _semanticMod = null;
 async function _loadSemantic() {
   if (_semanticMod) return _semanticMod;
-  try { _semanticMod = await import('../lyrics/semantic.js?v=beta5b'); }
+  try { _semanticMod = await import('../lyrics/semantic.js?v=beta5c'); }
   catch (_) { _semanticMod = {}; }
   return _semanticMod;
 }
@@ -28,8 +28,8 @@ const semantic = {
 // Fire-and-forget preload
 _loadSemantic();
 
-import { dominantVibe, applyVibeToCast, inferSpeechLikeFromRoles, readVibe, readMoment } from './vibeCast.js?v=beta5b';
-import { resolveLibraryCast, assignRoleIds, applyWeaponBinding } from './castLibrary.js?v=beta5b';
+import { dominantVibe, applyVibeToCast, inferSpeechLikeFromRoles, readVibe, readMoment } from './vibeCast.js?v=beta5c';
+import { resolveLibraryCast, assignRoleIds, applyWeaponBinding } from './castLibrary.js?v=beta5c';
 
 /** Concept id → base cast seed (kind/action/placement). Overridden by figureFromConcept when present. */
 const CONCEPT_CAST = {

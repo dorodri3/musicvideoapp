@@ -15,26 +15,26 @@
  * lyricStickExpire / sectionChangeId: when section TYPE or chorus.repeat changes,
  * Visual Engine / Lyrics Brain clear sticky last-good phrase (Quality gap 5).
  */
-import { NarrativeState } from './narrativeState.js?v=beta5b';
-import { pickStyleFamily, styleKit, clampToStyle, isPresetInStyle, styleGrade, lockedWorlds, peakPresetsInStyle } from '../scene/styleFamilies.js?v=beta5b';
+import { NarrativeState } from './narrativeState.js?v=beta5c';
+import { pickStyleFamily, styleKit, clampToStyle, isPresetInStyle, styleGrade, lockedWorlds, peakPresetsInStyle, setStyleWorld } from '../scene/styleFamilies.js?v=beta5c';
 /** Single-select live styles (bot 1 gate list). Anything else = Auto until Works Tester signs it off. */
 const LIVE_STYLE_CHIPS = ['cinematic', 'horror', 'sad'];
-import { ReactionDirector, actionForReaction } from './reaction.js?v=beta5b';
-import { autoLook } from './autoLook.js?v=beta5b';
-import { CompositionDirector } from './composition.js?v=beta5b';
-import { lineAt, LYRIC_LED_BLOCKED, LYRIC_POOL_INTENSE, LYRIC_POOL_TENDER } from './lyricMood.js?v=beta5b';
-import { VariationController } from './variation.js?v=beta5b';
-import { ScaleDirector } from './scale.js?v=beta5b';
-import { castFromConcept, modulateCast, planCastForSection } from './casting.js?v=beta5b';
-import { resolveLibraryCast, applyRoleBinding, applyWeaponBinding, applyDanceIntent, ensureCastPresence } from './castLibrary.js?v=beta5b';
-import { resolveGenreFamily, applyGenreDefaults, getGenreFamily } from './genreMap.js?v=beta5b';
+import { ReactionDirector, actionForReaction } from './reaction.js?v=beta5c';
+import { autoLook } from './autoLook.js?v=beta5c';
+import { CompositionDirector } from './composition.js?v=beta5c';
+import { lineAt, LYRIC_LED_BLOCKED, LYRIC_POOL_INTENSE, LYRIC_POOL_TENDER } from './lyricMood.js?v=beta5c';
+import { VariationController } from './variation.js?v=beta5c';
+import { ScaleDirector } from './scale.js?v=beta5c';
+import { castFromConcept, modulateCast, planCastForSection } from './casting.js?v=beta5c';
+import { resolveLibraryCast, applyRoleBinding, applyWeaponBinding, applyDanceIntent, ensureCastPresence } from './castLibrary.js?v=beta5c';
+import { resolveGenreFamily, applyGenreDefaults, getGenreFamily } from './genreMap.js?v=beta5c';
 import {
   dominantVibe, vibePackFamily, vibeLeadPresets, vibeForbiddenPresets, genreLeadPresets,
   genreForbiddenPresets, ladderLeadPresets, resolveLadder, isAggressiveVibe, ladderStepChanged,
   inferSpeechLikeFromRoles, readVibe, readMoment, STICKY_MS, PIN_HOLD_MS, ESCAPE_MS, AGGRESSION_THRESH,
   hardLockPresets, isHardLockPreset, softForbiddenUnderHard, isSoftForbiddenUnderHard
-} from './vibeCast.js?v=beta5b';
-import { propsForConcept, buildMotifProps, mergeCallbackProp, attachWeaponToMotifProps } from './motifProps.js?v=beta5b';
+} from './vibeCast.js?v=beta5c';
+import { propsForConcept, buildMotifProps, mergeCallbackProp, attachWeaponToMotifProps } from './motifProps.js?v=beta5c';
 
 const SECTION_INTENTS = {
   intro: {
@@ -1984,7 +1984,7 @@ export class ScenePlanner {
       const st = Array.isArray(this.plan?.styles) ? this.plan.styles : [];
       const chip = st.find(s => LIVE_STYLE_CHIPS.includes(s)) || null;
       if (chip) {
-        if (!this._look || this._lookSource !== 'chip:' + chip) { this._look = pickStyleFamily({ chip }); this._variant = null; this._lookSource = 'chip:' + chip; this._lookAt = now; }
+        if (!this._look || this._lookSource !== 'chip:' + chip) { try { setStyleWorld('cinematic', null); } catch (_) { /* beta5c: chip cinematic = bright default world */ } this._look = pickStyleFamily({ chip }); this._variant = null; this._lookSource = 'chip:' + chip; this._lookAt = now; }
         this._lookPending = false;
       } else if (!this._look || this._lookPending) {
         if (!this._lookFirstAt || !this._look) this._lookFirstAt = this._lookFirstAt || now;
@@ -2021,6 +2021,7 @@ export class ScenePlanner {
         });
         const played = tNow - A.startT;
         const settle = !!scanOk || played >= 20 || (A.strong && played >= 8) || (hardPin && played >= 4); // scan = whole song known at 0s → lock now
+        try { setStyleWorld('cinematic', res.inputs?.cinWorld); } catch (_) { /* beta5c: per-song Cinematic world (bright unless the song earns storm) */ }
         if (!this._look || this._look !== res.look) { this._look = res.look; this._lookAt = now; }
         this._variant = res.variant || null;
         this._lookSource = 'auto';

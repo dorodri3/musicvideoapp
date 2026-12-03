@@ -1,4 +1,4 @@
-import { getMotionComfort } from '../a11y/motionPrefs.js?v=beta5b';
+import { getMotionComfort } from '../a11y/motionPrefs.js?v=beta5c';
 /** style1: renderer sets lighting.styleColors = VISUAL_STYLES[id].light → one palette per track (hard/soft change alpha only). */
 /**
  * Lighting: washes, shafts, bloom, white-out, silhouette, pulse.

@@ -12,8 +12,8 @@
  *   resolveKit(id) — Worlds kit → { elements:Set<visualId>, never:Set, figure, drive, peakMax }
  *   applyStyleGrade(ctx,w,h,grade,opts) · KitPainter
  */
-import { styleKit as worldsStyleKit, styleComposition as worldsComposition } from '../scene/styleFamilies.js?v=beta5b';
-import { drawBeast, drawChaosFar, drawChaosNear, drawHardShadow, drawHeavyFront, loudAmount } from './loudLayer.js?v=beta5b';
+import { styleKit as worldsStyleKit, styleComposition as worldsComposition } from '../scene/styleFamilies.js?v=beta5c';
+import { drawBeast, drawChaosFar, drawChaosNear, drawHardShadow, drawHeavyFront, loudAmount } from './loudLayer.js?v=beta5c';
 
 export const STYLE_ALIAS = { happy_pop: 'candy_pop', happy: 'candy_pop', heavy_evil: 'ember_wasteland', heavy: 'ember_wasteland', cold_dread: 'horror', melancholy: 'sad' };
 export const normStyle = (id) => { const s = String(id || '').toLowerCase(); return STYLE_ALIAS[s] || s || null; };

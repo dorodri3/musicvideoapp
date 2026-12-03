@@ -5,21 +5,21 @@
  * Flow: identify song → fetch lyrics → plan from lyrics → live lyric concepts direct scenery;
  * instruments animate how the world moves.
  */
-import { AudioAnalyzer } from './audio/analyzer.js?v=beta5b';
-import { VocalEstimate } from './audio/vocalEstimate.js?v=beta5b';
-import { scanSong } from './audio/songScan.js?v=beta5b'; // Audio Pulse songScan:
-import { LyricsParser } from './lyrics/parser.js?v=beta5b';
-import { SemanticExtractor } from './lyrics/semantic.js?v=beta5b';
-import { LyricsAlignment } from './lyrics/alignment.js?v=beta5b';
-import { buildStoryRead } from './lyrics/storyRead.js?v=beta5b'; // Lyrics Brain storyRead:
-import { analyzeLyricMood } from './director/lyricMood.js?v=beta5b';
-import { StructureAnalyzer } from './structure/analyzer.js?v=beta5b';
-import { EmotionEngine } from './emotion/engine.js?v=beta5b';
-import { ScenePlanner } from './director/scenePlan.js?v=beta5b';
-import { Renderer } from './viz/renderer.js?v=beta5b';
-import { Controls } from './ui/controls.js?v=beta5b';
-import { SongIdentity } from './song/identity.js?v=beta5b';
-import { applyFeedbackLink } from './config.js?v=beta5b';
+import { AudioAnalyzer } from './audio/analyzer.js?v=beta5c';
+import { VocalEstimate } from './audio/vocalEstimate.js?v=beta5c';
+import { scanSong } from './audio/songScan.js?v=beta5c'; // Audio Pulse songScan:
+import { LyricsParser } from './lyrics/parser.js?v=beta5c';
+import { SemanticExtractor } from './lyrics/semantic.js?v=beta5c';
+import { LyricsAlignment } from './lyrics/alignment.js?v=beta5c';
+import { buildStoryRead } from './lyrics/storyRead.js?v=beta5c'; // Lyrics Brain storyRead:
+import { analyzeLyricMood } from './director/lyricMood.js?v=beta5c';
+import { StructureAnalyzer } from './structure/analyzer.js?v=beta5c';
+import { EmotionEngine } from './emotion/engine.js?v=beta5c';
+import { ScenePlanner } from './director/scenePlan.js?v=beta5c';
+import { Renderer } from './viz/renderer.js?v=beta5c';
+import { Controls } from './ui/controls.js?v=beta5c';
+import { SongIdentity } from './song/identity.js?v=beta5c';
+import { applyFeedbackLink } from './config.js?v=beta5c';
 
 class LightShowApp {
   constructor() {

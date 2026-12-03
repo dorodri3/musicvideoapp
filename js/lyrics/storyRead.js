@@ -12,8 +12,8 @@
  * Safe defaults in fallback modes ('instrumental' | 'none' | 'lowConfidence') so Scene Director
  * never crashes on null/missing fields.
  */
-import { LyricsParser, lyricTextLines } from './parser.js?v=beta5b';
-import { SemanticExtractor } from './semantic.js?v=beta5b';
+import { LyricsParser, lyricTextLines } from './parser.js?v=beta5c';
+import { SemanticExtractor } from './semantic.js?v=beta5c';
 
 export const STORY_READ_VERSION = '1.0';
 

@@ -250,6 +250,37 @@ Clash Defiant is classical-tagged + high energy — pin must arm without metal h
 
 Ambient pads alone never softClear and never block martial.
 
+## beta5c: ember needs HEAVY sound evidence (Audio Pulse, Dec 2 2026 PT)
+Copy of `/workspace/light-show-versions/AUDIO-SONGSCAN-CONTRACT-beta5c.md` §0. Where this disagrees with the beta5 section below, this wins.
+
+**Why:** on live beta5b, 18 of 54 non-metal phone x6 runs (27 CC tracks × 0 dB / −7 LUFS limited) went ember_wasteland. Causes:
+1. Lyrics: a violent/war story read (`lyricMood 'violent'`) routed CLEAR-band songs (ember 0.05) to ember through the SPLIT_GENRES branch (`lm === 'violent'`), and broke close-band ties to Heavy (Josh Woodward 'Fight the Sea', ProleteR 'April Showers').
+2. Heavy on bright/synth non-metal: the hi-band share (`dHi`) term and a weak distortion floor let trance supersaws (quiz050 'Dance Quest' heavy 1.0), cold wave (Tigerberry 'Get Out' 1.0) and bright indie (Silence Is Sexy 'Holiday' 0.68–0.71) read as distortion.
+3. Power on limited masters: brick-walled pop/trap gets pCrest = pSus = 1 → power 0.52–0.57 (Starfrosch 'Hands Up' / 'Trap Beat' at −7 LUFS).
+4. Genre word `rock_metal` (genreAudio) was not stripped on non-heavy songs (Dropit −7 LUFS: ember 0.106 → ember via genre table; 'Hip Hop Instrumental' close band 0.43).
+5. Decode rate: when the 22.05 kHz OfflineAudioContext decode fails, or the worker dies after the PCM transfer (re-decode via the app context at 44.1/48 kHz), `downmix` decimated 48 k → 24 kHz, so every FFT bin shifted ~9% (Trap Beat power 0.05 → 0.45, Trap Beat −7 LUFS 0.52 → 0.77). That fallback WAS biased toward ember.
+
+**Fixes (songScan.js):**
+- `downmix` always lands on exactly 22050 Hz: mono at the source rate, then a polyphase Blackman-windowed-sinc resampler (`resampleTo`, cutoff 0.47 × 22050, 6 zero crossings). 44.1 k / 48 k vs native 22.05 k: ember/power within 0.01, heavy within 0.02.
+- `heavyRaw = .35·dWin + .5·dFloor + .15·dFlat` (hi-band no longer adds), then × bright-thin penalty `1 − .35·c((dHi−.8)/.2)·(1 − c(dFlat/.3))` × pop-grid penalty `1 − grid·(1 − c((dFloor−.2)/.5))` with `grid = c((pulseLow−.3)/.15)·c((clarityLow−.4)/.15)` × wide-span penalty `1 − .8·c((spanDb−11)/5)` × floor gate `c((flatBp10−.44)/.04)`. Line 0.37 → 0.40.
+- `power = c(0.5 + (powerGm·c((pGrid−.6)/.2) − 0.66)·2)` (was line 0.45, slope 1, no grid gate). Clash 0.87–0.89, Volatile 0.85–0.92; limited pop/trap 0.
+- Floors: `heavy`/`power`/`ember` can now read 0 (were floored at 0.05 by the old power offset).
+- New provenance field `redecode` (e.g. `'appctx@48000'`): set when the worker died after the PCM transfer and the file was re-decoded on the app AudioContext (`decodePath` still names the first decode).
+
+**Routing (autoLook.js / styleFamilies.js):**
+- Close band (0.4–0.5): **only an explicit metal/hard TAG** breaks the tie to Heavy. Lyrics no longer do.
+- Not heavy: also strips `rock_metal, metal_industrial, hard_rock, hardcore, experimental` genre words.
+- New input `inputs.emberBlocked = scanned && !heavyForce`. `pickStyleFamily`: if the raw pick is ember_wasteland and `emberBlocked`: a violent/war lyric → **Cinematic**; otherwise re-pick with ember-ish genre/vibe/pack/preset-home removed and aggression ≤ 0.55; still ember → Cinematic. Mic/no-scan path unchanged.
+- `pickStyleFamilyRaw`: scanned, not heavy, upbeat/groove, energy ≥ 0.45, no lyric mood → **Happy pop** (loud masters carry aggression ≥ 0.4, which used to drop them through groove → city_night → Sad). `candyOk` still vetoes.
+- Judgment call: Kai Engel 'Flames of Rome' (orchestral-martial, martialScore 0.93, power 0.85–0.89, heavy 0.82–0.89) stays ember — it is Clash-class on every feature.
+
+**Scene Director notes:** loud non-metal now lands in candy_pop (dance/pop/hip-hop/trap) or cinematic (orchestral, soundtrack, violent-lyric drama, cold wave → horror via tense vibe). No new worlds; ember_wasteland is reserved for heavy SOUND (or a metal tag in the close band). Edits in styleFamilies.js are surgical (marked `beta5c`); please review.
+
+Audio Pulse, Dec 2 2026 (PT). Supersedes the routing parts of AUDIO-SONGSCAN-CONTRACT-mood3.md; all mood3 fields still exist.
+Darrell (relayed by bot 1, 5:48 PM PT): "the app needs to scan the audio itself". The world is chosen from the SOUND.
+Identity (ID3 genre, title, filename, lyrics) can only break a tie.
+
+
 ## Sound-first world routing + phone full scan (beta5)
 
 Copy of `/workspace/light-show-versions/AUDIO-SONGSCAN-CONTRACT-beta5.md` (Audio Pulse, Dec 2 2026). Where this disagrees with the mood3 section below, this wins.
@@ -281,7 +312,7 @@ Failed scan (decode error): `app.getSongScan()` returns `{ ok: false, failed: tr
 
 ### 2. Routing rule (autoLook.collectAutoInputs, applied by Worlds' pickStyleFamily)
 1. `ember >= 0.5` → **Heavy (ember_wasteland), always.** A sad/longing lyric no longer beats heavy sound; a metal tag is not needed.
-2. `0.4 <= ember < 0.5` (close) → explicit metal/hard-rock/industrial/punk tag **or** a violent/war lyric breaks the tie to Heavy; otherwise `inputs.neutral = true` → **Cinematic** (a sad/horror lyric may still pick Sad/Horror). Never Cozy, never Happy pop.
+2. `0.4 <= ember < 0.5` (close) → explicit metal/hard-rock/industrial/punk tag breaks the tie to Heavy (**beta5c: lyrics no longer do**); otherwise `inputs.neutral = true` → **Cinematic** (a sad/horror lyric may still pick Sad/Horror). Never Cozy, never Happy pop.
 3. `ember < 0.4` → not Heavy. Nothing may route to Heavy: hardOnly is cleared, aggression capped at 0.55, `aggressive` vibe → `tense`, rock/metal genre words dropped.
    Cozy needs `soft >= 0.75 && ember < 0.3 && !loudDense && aggression < 0.4`. Happy pop needs `ember < 0.4 && soft >= 0.25`.
 4. Genre for routing = `scan.genreAudio` (what the scan heard). The ID3/identity genre only fills in when the audio genre is ambiguous, and can never be a Heavy word.

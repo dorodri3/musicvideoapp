@@ -1,5 +1,5 @@
 // beta5 (Audio Pulse): whole-song scan off the UI thread. Same analyzePCM as the main thread / node harness.
-import { analyzePCM } from './songScan.js?v=beta5b';
+import { analyzePCM } from './songScan.js?v=beta5c';
 
 self.addEventListener('message', async (e) => {
   const d = e.data || {};

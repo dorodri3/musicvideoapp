@@ -1,4 +1,4 @@
-import { resolveExplicitGenre } from './genreFamily.js?v=beta5b';
+import { resolveExplicitGenre } from './genreFamily.js?v=beta5c';
 
 /**
  * Full-song PRE-SCAN (Audio Pulse, mood3).
@@ -13,7 +13,7 @@ import { resolveExplicitGenre } from './genreFamily.js?v=beta5b';
  * World evidence (heavy / power / ember / soft) is gain-invariant: see ROLES.md § beta5.
  */
 
-export const SONGSCAN_VERSION = 'songscan-beta5b-1';
+export const SONGSCAN_VERSION = 'songscan-beta5c-1';
 
 const TARGET_SR = 22050;
 const WIN = 1024;
@@ -31,9 +31,9 @@ export const LOUDNESS_MIN_SPAN = 0.025; // beta5: ≈1.75 dB on the −70..0 dB 
 
 /** beta5 sound-only world lines (calibrated scale; see ROLES.md § beta5 routing). */
 export const EMBER_ON = 0.5;      // scan.ember >= this: Heavy (ember_wasteland), always, whatever tags/lyrics say
-export const EMBER_CLOSE = 0.4;   // [0.4, 0.5): too close to call on sound; identity (tag/lyric) may break the tie
-const HEAVY_RAW_LINE = 0.37;
-const POWER_GM_LINE = 0.45;
+export const EMBER_CLOSE = 0.4;   // [0.4, 0.5): too close to call on sound; only an explicit metal TAG may break the tie (beta5c: lyrics no longer do)
+const HEAVY_RAW_LINE = 0.40; // beta5c (was 0.37 with the beta5 heavyRaw mix)
+const POWER_GM_LINE = 0.66; // beta5c (was 0.45, slope 1 -> 2)
 
 /**
  * RMS loudness 0..1 (dB-mapped: −30 dBFS → 0, −8 dBFS → 1).
@@ -132,25 +132,64 @@ function makeFFT(n) {
 
 /** Mono downmix + box-filter decimation by an integer factor (chunked, yields). */
 async function downmix(channels, sampleRate) {
-  const factor = Math.max(1, Math.round(sampleRate / TARGET_SR));
+  // beta5c: ALWAYS land on exactly TARGET_SR. beta5 decimated by round(sr/22050), so a 48 kHz decode (the app-ctx
+  // fallback when the 22.05k OfflineAudioContext decode fails) was analysed at 24 kHz: every FFT bin shifted ~9% and
+  // power read differently (Trap Beat power 0.05 -> 0.45 at 48k). Now: mono downmix at the source rate, then a
+  // band-limited (windowed-sinc, cutoff 0.47*22050) fractional resample to exactly 22050 Hz (44.1k, 48k, 32k, 96k...).
   const len = channels[0].length;
-  const outLen = Math.floor(len / factor);
-  const out = new Float32Array(outLen);
   const nc = channels.length;
-  const g = 1 / (factor * nc);
-  const CH = 1 << 18; // ~262k output samples per slice
+  const CH = 1 << 18;
+  let mono;
+  if (nc === 1) mono = channels[0];
+  else {
+    mono = new Float32Array(len);
+    const g = 1 / nc;
+    for (let i0 = 0; i0 < len; i0 += CH) {
+      const i1 = Math.min(len, i0 + CH);
+      for (let i = i0; i < i1; i++) { let s = 0; for (let c = 0; c < nc; c++) s += channels[c][i]; mono[i] = s * g; }
+      if (i1 < len) await yieldTick();
+    }
+  }
+  if (Math.abs(sampleRate - TARGET_SR) < 1) return { pcm: nc === 1 ? Float32Array.from(mono) : mono, sr: TARGET_SR };
+  return { pcm: await resampleTo(mono, sampleRate, TARGET_SR), sr: TARGET_SR };
+}
+
+/** beta5c: polyphase windowed-sinc resampler (Blackman, 6 zero crossings each side at the output rate). Chunked. */
+export async function resampleTo(x, src, dst) {
+  const ratio = src / dst;              // input samples per output sample
+  const fc = 0.47;                      // cutoff, cycles per OUTPUT sample (0.47*22050 = 10.4 kHz)
+  const H = 6;                          // half-width in output samples
+  const RES = 256;                      // table resolution per output sample
+  const N = 2 * H * RES + 1;
+  const tab = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const u = i / RES - H;
+    const w = 0.42 + 0.5 * Math.cos(Math.PI * u / H) + 0.08 * Math.cos(2 * Math.PI * u / H);
+    tab[i] = (u === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * u) / (Math.PI * u)) * w;
+  }
+  const scale = Math.max(1, ratio);     // stretch the kernel when downsampling
+  const reach = H * scale;
+  const invScale = 1 / scale, dk = RES * invScale;
+  const n = x.length;
+  const outLen = Math.max(0, Math.floor((n - 1) / ratio));
+  const out = new Float32Array(outLen);
+  const CH = 1 << 16;
   for (let o0 = 0; o0 < outLen; o0 += CH) {
     const o1 = Math.min(outLen, o0 + CH);
-    for (let o = o0, i = o0 * factor; o < o1; o++) {
-      let s = 0;
-      for (let k = 0; k < factor; k++, i++) {
-        for (let c = 0; c < nc; c++) s += channels[c][i];
+    for (let o = o0; o < o1; o++) {
+      const t = o * ratio;
+      const j0 = Math.max(0, Math.ceil(t - reach)), j1 = Math.min(n - 1, Math.floor(t + reach));
+      let s = 0, ws = 0;
+      let kf = ((j0 - t) * invScale + H) * RES + 0.5;
+      for (let j = j0; j <= j1; j++, kf += dk) {
+        const w = tab[kf | 0];
+        s += x[j] * w; ws += w;
       }
-      out[o] = s * g;
+      out[o] = ws ? s / ws : 0;
     }
     if (o1 < outLen) await yieldTick();
   }
-  return { pcm: out, sr: sampleRate / factor };
+  return out;
 }
 
 function percentile(arr, p) {
@@ -571,13 +610,25 @@ function summarize(F, n, fps, ctx) {
   const dWin = clamp01((ext.wdIq - 0.3) / 0.5);
   const dFloor = clamp01((ext.flatBp10 - 0.38) / 0.25);
   const dFlat = clamp01((Math.max(flatM, flatP * 0.97) - 0.48) / 0.22);
-  const heavyRaw = dWin * 0.4 + dFloor * 0.4 + dFlat * 0.1 + evHi * 0.1;
-  // (b) POWER: orchestral-martial / dark action (Clash Defiant, Volatile Reaction): heavy low end, dense low-band hits,
-  // SUSTAINED loudness over the WHOLE song (coarse 1 s pass, both modes), compressed, no pop kick grid, dark.
+  // beta5c (Darrell Dec 2 "soft songs get evil ember too"): heavy must be DISTORTION evidence, not brightness/synths/limiting.
+  //   - hi-band share (evHi) no longer adds: cymbal/synth sheen on a bright pop/indie mix (Silence Is Sexy 'Holiday' dHi=1) is not distortion;
+  //     a saturated hi band WITHOUT broadband flatness is penalised instead.
+  //   - the low-mid distortion floor (dFloor) carries more weight (it is what separates guitar walls from bright mixes).
+  //   - a clean pop kick GRID (strong, clear low-band pulse) with a weak distortion floor = EDM/trance supersaws, not metal (quiz050 'Dance Quest').
+  //   - very WIDE in-song dynamics (> 11 dB span p15..p95) = cold wave / post-rock builds, not a sustained guitar wall (Tigerberry 'Get Out' 18.8 dB).
+  //   - broadband low-mid floor below metal's minimum (flatBp10 < ~0.44; metal >= 0.489) = not distorted.
   const bDb = Array.from(blockRms, (r) => 20 * Math.log10(r + 1e-6));
   const bTop = percentile(bDb, 0.95);
   const bAud = bDb.filter((d) => d > bTop - 30);
   const spanDb = bTop - percentile(bAud.length ? bAud : bDb, 0.15);
+  const gridPop = clamp01((tLow.contrast - 0.3) / 0.15) * clamp01((tLow.clarity - 0.4) / 0.15);
+  let heavyRaw = dWin * 0.35 + dFloor * 0.5 + dFlat * 0.15;
+  heavyRaw *= 1 - 0.35 * clamp01((evHi - 0.8) / 0.2) * (1 - clamp01(dFlat / 0.3));
+  heavyRaw *= 1 - gridPop * (1 - clamp01((dFloor - 0.2) / 0.5));
+  heavyRaw *= 1 - 0.8 * clamp01((spanDb - 11) / 5);
+  heavyRaw *= clamp01((ext.flatBp10 - 0.44) / 0.04);
+  // (b) POWER: orchestral-martial / dark action (Clash Defiant, Volatile Reaction): heavy low end, dense low-band hits,
+  // SUSTAINED loudness over the WHOLE song (coarse 1 s pass, both modes), compressed, no pop kick grid, dark.
   const pLowW = clamp01((lowM - 0.45) / 0.25);
   const pKick = clamp01((ext.kick - 6.5) / 2);
   const pSus = clamp01((9 - spanDb) / 5);
@@ -585,6 +636,9 @@ function summarize(F, n, fps, ctx) {
   const pDark = clamp01((1700 - cenM) / 500);
   const pGrid = clamp01((0.5 - clamp01(tLow.contrast / 0.35)) / 0.25);
   const powerGm = Math.pow(pLowW * pSus * pCrest * pGrid, 0.25) * (0.6 + 0.4 * pKick) * (0.6 + 0.4 * pDark);
+  // beta5c: power ALONE may only give ember when the song is truly orchestral-martial (Clash/Volatile powerGm 0.83-0.86,
+  // pGrid ~1). Limited pop/trap masters reach 0.45-0.54 (pCrest = pSus = 1), so the line moves 0.45 -> 0.66 with a steeper
+  // slope, and any audible kick grid (pGrid < 0.8) fades it out.
   // beta4: whole-song averages dilute songs whose guitars come in sections (JT Bruce prog metal: quiet intro + heavy body).
   // If most loud windows are guitar-wall heavy (and the master is not a very dynamic acoustic/jazz one), take the window read.
   // (beta4 note) sampled mode sees 5 s slices and reads sectional metal lower (JT Bruce hw70 .55-.64); every control
@@ -597,7 +651,7 @@ function summarize(F, n, fps, ctx) {
   // beta5 calibrated scores: 0.5 = the decision line, continuous (no gates), same scale in full + sampled mode.
   // Calibration (light-show-qa/beta5, 117 files x full/sampled): distorted metal raw >= 0.46, pop/funk/cozy controls <= 0.28.
   const heavy = clamp01(0.5 + (heavyRaw - HEAVY_RAW_LINE) * 2.5);
-  const power = clamp01(0.5 + (powerGm - POWER_GM_LINE) * 1.0);
+  const power = clamp01(0.5 + (powerGm * clamp01((pGrid - 0.6) / 0.2) - POWER_GM_LINE) * 2.0);
   const ember = Math.max(heavy, power);
   const soft = clamp01((1 - clamp01((flatM - 0.38) / 0.2)) * 0.3 + (1 - brightness) * 0.25 + clamp01((crestDb - 6.5) / 3) * 0.25 + (1 - evHi) * 0.2); // beta5: 12 slices keep crest honest (Carefree 10.62 full / 10.48 sampled), so the real crest is used in both modes
   // beta5 must-fix #5 / beta5b: clearly soft, non-heavy songs get a ceiling so peaks stay under Scene's
@@ -789,7 +843,7 @@ export async function scanSong(src, ctx, opts = {}) {
   if (!scan) {
     // worker could not run: pcm may have been transferred (detached) — re-copy is impossible, so re-decode only then
     let mono = pcm;
-    if (!mono.length) { const b2 = await decodeWith(ctx, await getAb()); const ch = []; for (let c = 0; c < Math.min(2, b2.numberOfChannels); c++) ch.push(b2.getChannelData(c)); mono = (await downmix(ch, b2.sampleRate)).pcm; }
+    if (!mono.length) { const b2 = await decodeWith(ctx, await getAb()); const ch = []; for (let c = 0; c < Math.min(2, b2.numberOfChannels); c++) ch.push(b2.getChannelData(c)); mono = (await downmix(ch, b2.sampleRate)).pcm; meta.redecode = 'appctx@' + b2.sampleRate; } // beta5c: provenance (beta5b re-decoded at 48k and analysed at 24 kHz here)
     scan = await analyzePCM([mono], sr, { ...plain, onProgress, budgetMs: opts.budgetMs ?? MAIN_BUDGET_MS });
     scan.thread = 'main';
   }
@@ -801,7 +855,7 @@ export async function scanSong(src, ctx, opts = {}) {
 function runInWorker(pcm, sr, opts, onProgress) {
   return new Promise((resolve, reject) => {
     let w;
-    try { w = new Worker(new URL('./songScanWorker.js?v=beta5b', import.meta.url), { type: 'module' }); }
+    try { w = new Worker(new URL('./songScanWorker.js?v=beta5c', import.meta.url), { type: 'module' }); }
     catch (e) { reject(e); return; }
     let done = false;
     const finish = (fn, v) => { if (done) return; done = true; clearTimeout(tm); try { w.terminate(); } catch (_) { /* */ } fn(v); };
